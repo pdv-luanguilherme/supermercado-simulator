@@ -17,23 +17,29 @@
   </header>
 
   <main class="page">
-    <section class="panel partida" id="panel">
-      <div class="partida-head">
-        <div class="sm-logo big" id="logo"></div>
-        <div>
-          <span class="badge active" id="status"></span>
-          <h1 id="name">Carregando...</h1>
-          <p class="sm-slug" id="slug"></p>
+    <p id="loading" class="meta" role="status">Verificando sessao...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+
+    <div id="content" hidden>
+      <section class="panel partida" id="panel">
+        <div class="partida-head">
+          <div class="sm-logo big" id="logo"></div>
+          <div>
+            <span class="badge active" id="status"></span>
+            <h1 id="name">Carregando...</h1>
+            <p class="sm-slug" id="slug"></p>
+          </div>
         </div>
-      </div>
 
-      <p class="meta" id="description"></p>
-      <p class="note">Esta e a area da partida. Produtos, estoque e vendas entram nas proximas etapas.</p>
+        <p class="meta" id="description"></p>
+        <p class="note">Esta e a area da partida. Produtos, estoque e vendas entram nas proximas etapas.</p>
 
-      <div class="actions">
-        <button id="switch" class="ghost" type="button">Trocar de supermercado</button>
-      </div>
-    </section>
+        <div class="actions">
+          <button id="switch" class="ghost" type="button">Trocar de supermercado</button>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script src="/app.js"></script>

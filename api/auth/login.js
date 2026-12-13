@@ -40,20 +40,24 @@ module.exports = async function handler(req, res) {
 
     if (!user) {
       await bcrypt.compare(password, DUMMY_HASH);
+      console.log(`[login] 401 usuario=${username} motivo=usuario_inexistente`);
       return json(res, 401, { error: INVALID });
     }
 
     const passwordOk = await bcrypt.compare(password, user.password_hash);
     if (!passwordOk) {
+      console.log(`[login] 401 usuario=${username} motivo=senha_invalida`);
       return json(res, 401, { error: INVALID });
     }
 
     if (user.status !== 'active') {
+      console.log(`[login] 403 usuario=${username} motivo=conta_bloqueada`);
       return json(res, 403, { error: 'Conta bloqueada. Fale com o administrador.' });
     }
 
     const token = await createSession(req, user.id);
     setSessionCookie(res, req, token);
+    console.log(`[login] 200 usuario=${username} sessao_e_cookie_gravados`);
 
     return json(res, 200, {
       ok: true,

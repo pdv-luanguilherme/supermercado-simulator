@@ -12,6 +12,10 @@ const message = document.getElementById('message');
 const admin = document.getElementById('admin');
 const newButton = document.getElementById('new-supermarket');
 
+const loading = document.getElementById('loading');
+const content = document.getElementById('content');
+const retry = document.getElementById('retry');
+
 const dialog = document.getElementById('form-dialog');
 const form = document.getElementById('form');
 const formTitle = document.getElementById('form-title');
@@ -39,11 +43,57 @@ let user = null;
 let supermarkets = [];
 let editing = null;
 
+// Estados da tela: checking -> authenticated | unauthenticated.
+let state = 'checking';
+let starting = null;
+let redirecting = false;
+
 class ApiError extends Error {
   constructor(text, status) {
     super(text);
     this.status = status;
   }
+}
+
+function setState(next) {
+  state = next;
+  loading.hidden = next !== 'checking';
+  content.hidden = next !== 'authenticated';
+}
+
+// Leva o motivo ao login: a tela de login mostra "sessao expirada" etc.
+function goToLogin(reason) {
+  if (redirecting) return;
+  redirecting = true;
+  state = 'unauthenticated';
+  setState('unauthenticated');
+  location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
+}
+
+function showCheckingError(text) {
+  setState('checking');
+  loading.hidden = true;
+  showMessage(text);
+  retry.hidden = false;
+}
+
+async function fetchSession() {
+  let res;
+  try {
+    res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+  } catch (err) {
+    throw new ApiError('Sem conexao com o servidor.', 0);
+  }
+
+  if (res.status === 401) {
+    const data = await res.json().catch(() => ({}));
+    return { user: null, reason: data.reason || 'sem_sessao' };
+  }
+  if (!res.ok) throw new ApiError(`Nao foi possivel verificar a sessao (HTTP ${res.status}).`, res.status);
+
+  const data = await res.json().catch(() => ({}));
+  if (!data.user) throw new ApiError('Resposta invalida do servidor.', 500);
+  return { user: data.user, reason: 'ok' };
 }
 
 async function api(path, method, body) {
@@ -55,7 +105,8 @@ async function api(path, method, body) {
 
   const res = await fetch(path, options);
   if (res.status === 401) {
-    location.replace('/');
+    const data = await res.json().catch(() => ({}));
+    goToLogin(data.reason);
     throw new ApiError('Sessao encerrada.', 401);
   }
 
@@ -186,15 +237,51 @@ function render() {
     : 'Escolha uma partida ativa para entrar.';
 }
 
+// Somente os dados. A sessao ja foi confirmada em start().
 async function loadAll() {
-  const me = await api('/api/auth/me', 'GET');
-  user = me.user;
-  who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
-  admin.hidden = user.role !== 'global_admin';
-
   const data = await api('/api/supermarkets', 'GET');
   supermarkets = data.supermarkets || [];
   render();
+}
+
+async function runStart() {
+  setState('checking');
+  hideMessage();
+  retry.hidden = true;
+
+  let session;
+  try {
+    session = await fetchSession();
+  } catch (err) {
+    // Falha de rede ou erro 5xx: nao e sessao expirada. Nao desloga.
+    showCheckingError(err.message || 'Sem conexao com o servidor.');
+    return;
+  }
+
+  if (!session.user) {
+    goToLogin(session.reason);
+    return;
+  }
+
+  user = session.user;
+  who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+  admin.hidden = user.role !== 'global_admin';
+  setState('authenticated');
+
+  try {
+    await loadAll();
+  } catch (err) {
+    if (err.status === 401) return;
+    showMessage(err.message || 'Sem conexao com o servidor.');
+  }
+}
+
+function start() {
+  if (starting) return starting;
+  starting = runStart().finally(() => {
+    starting = null;
+  });
+  return starting;
 }
 
 async function enterSupermarket(sm, el) {
@@ -376,7 +463,8 @@ logout.addEventListener('click', async () => {
   location.replace('/');
 });
 
-loadAll().catch((err) => {
-  if (err.status === 401) return;
-  showMessage(err.message || 'Sem conexao com o servidor.');
+retry.addEventListener('click', () => {
+  start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));
 });
+
+start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));

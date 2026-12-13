@@ -24,20 +24,25 @@
       </div>
     </div>
 
-    <section id="grid" class="grid" aria-label="Supermercados"></section>
-
-    <p id="empty" class="empty" hidden>Nenhum supermercado disponivel para a sua conta.</p>
+    <p id="loading" class="meta" role="status">Verificando sessao...</p>
     <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
 
-    <section id="admin" class="admin" hidden>
-      <div class="admin-head">
-        <div>
-          <h2>Administracao das partidas</h2>
-          <p class="meta">Somente o Administrador Global ve esta area.</p>
+    <div id="content" hidden>
+      <section id="grid" class="grid" aria-label="Supermercados"></section>
+
+      <p id="empty" class="empty" hidden>Nenhum supermercado disponivel para a sua conta.</p>
+
+      <section id="admin" class="admin" hidden>
+        <div class="admin-head">
+          <div>
+            <h2>Administracao das partidas</h2>
+            <p class="meta">Somente o Administrador Global ve esta area.</p>
+          </div>
+          <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
         </div>
-        <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 
   <dialog id="form-dialog" class="dialog">
