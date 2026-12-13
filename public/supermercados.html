@@ -7,42 +7,38 @@
   <title>Seus supermercados - Supermercado Simulator</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-  <header class="topbar">
+<body class="shell">
+  <header class="sidebar">
     <div class="brand">Supermercado Simulator</div>
-    <div class="who">
-      <span id="who">Carregando...</span>
-      <button id="logout" class="ghost small" type="button">Sair</button>
+    <nav class="nav" aria-label="Menu principal">
+      <a href="/supermercados.html" aria-current="page">Supermercados</a>
+    </nav>
+    <div id="admin" hidden>
+      <p class="side-title">Administração</p>
+      <button id="new-supermarket" type="button">Novo supermercado</button>
+      <button id="new-user" type="button">Novo usuário</button>
     </div>
+    <div class="who"><span id="who">Carregando...</span></div>
+    <button id="logout" class="ghost small" type="button">Sair</button>
   </header>
 
   <main class="page wide">
     <div class="page-head">
       <div>
-        <h1>SEUS SUPERMERCADOS</h1>
+        <h1>Seus supermercados</h1>
         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
       </div>
     </div>
 
-    <p id="loading" class="meta" role="status">Verificando sessao...</p>
+    <p id="loading" class="meta" role="status">Verificando sessão...</p>
     <p id="message" class="message" role="alert" hidden></p>
     <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
 
     <div id="content" hidden>
       <section id="grid" class="grid" aria-label="Supermercados"></section>
 
-      <p id="empty" class="empty" hidden>Nenhum supermercado disponivel para a sua conta.</p>
+      <p id="empty" class="empty" hidden>Nenhum supermercado disponível para a sua conta.</p>
 
-      <section id="admin" class="admin" hidden>
-        <div class="admin-head">
-          <div>
-            <h2>Administracao das partidas</h2>
-            <p class="meta">Somente o Administrador Global ve esta area.</p>
-          </div>
-          <button id="new-user" class="ghost" type="button">NOVO USUARIO</button>
-          <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
-        </div>
-      </section>
     </div>
   </main>
 
@@ -61,7 +57,7 @@
                  autocapitalize="none" spellcheck="false">
         </div>
         <div class="field" id="status-field">
-          <label for="f-status">Situacao inicial</label>
+          <label for="f-status">Situação inicial</label>
           <select id="f-status">
             <option value="active">Ativa</option>
             <option value="paused">Pausada</option>
@@ -69,10 +65,10 @@
         </div>
       </div>
 
-      <label for="f-description">Descricao (opcional)</label>
+      <label for="f-description">Descrição (opcional)</label>
       <input id="f-description" maxlength="300" autocomplete="off">
 
-      <label for="f-logo">Logotipo - endereco da imagem (opcional)</label>
+      <label for="f-logo">Logotipo - endereço da imagem (opcional)</label>
       <input id="f-logo" maxlength="300" placeholder="https://..." autocomplete="off"
              autocapitalize="none" spellcheck="false">
 
@@ -82,7 +78,7 @@
           <input id="f-primary" type="color" value="#12805a">
         </div>
         <div class="field">
-          <label for="f-secondary">Cor secundaria</label>
+          <label for="f-secondary">Cor secundária</label>
           <input id="f-secondary" type="color" value="#0d6044">
         </div>
       </div>
@@ -91,7 +87,7 @@
         <h3>Participantes</h3>
         <ul id="member-list" class="member-list"></ul>
         <div class="member-add">
-          <input id="member-username" maxlength="32" placeholder="usuario" autocomplete="off"
+          <input id="member-username" maxlength="32" placeholder="usuário" autocomplete="off"
                  autocapitalize="none" spellcheck="false">
           <select id="member-role" aria-label="Papel na partida">
             <option value="player">Jogador</option>
@@ -99,7 +95,7 @@
           </select>
           <button id="member-add" class="ghost small" type="button">Adicionar</button>
         </div>
-        <p class="meta">Sem participante aqui, o usuario nao ve esta partida.</p>
+        <p class="meta">Sem participante aqui, o usuário não vê esta partida.</p>
       </section>
 
       <p id="form-message" class="message" role="alert" hidden></p>
@@ -113,14 +109,14 @@
 
   <dialog id="user-dialog" class="dialog">
     <form id="user-form" novalidate>
-      <h2>Novo usuario</h2>
-      <p class="subtitle">Depois, adicione o usuario em Editar, na partida.</p>
+      <h2>Novo usuário</h2>
+      <p class="subtitle">Depois, adicione o usuário em Editar, na partida.</p>
 
-      <label for="u-username">Usuario</label>
+      <label for="u-username">Usuário</label>
       <input id="u-username" maxlength="32" required autocomplete="off"
              autocapitalize="none" spellcheck="false">
 
-      <label for="u-password">Senha (minimo 8 caracteres)</label>
+      <label for="u-password">Senha (mínimo 8 caracteres)</label>
       <input id="u-password" type="password" maxlength="72" required autocomplete="new-password">
 
       <p id="user-message" class="message" role="alert" hidden></p>

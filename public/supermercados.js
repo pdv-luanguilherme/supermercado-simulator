@@ -38,7 +38,7 @@ const memberAdd = document.getElementById('member-add');
 const memberRole = document.getElementById('member-role');
 
 const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
+const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
 let user = null;
 let supermarkets = [];
@@ -236,7 +236,7 @@ function render() {
   for (const sm of supermarkets) grid.append(buildCard(sm));
 
   hint.textContent = user.role === 'global_admin'
-    ? 'Como Administrador Global voce ve todas as partidas.'
+    ? 'Como Administrador Global você vê todas as partidas.'
     : 'Escolha uma partida ativa para entrar.';
 }
 
@@ -458,7 +458,7 @@ userForm.addEventListener('submit', async (event) => {
     });
     userDialog.close();
     userForm.reset();
-    showMessage(`Usuario "${data.user.username}" criado.`, true);
+    showMessage(`Usuário "${data.user.username}" criado.`, true);
   } catch (err) {
     userMessage.textContent = err.message;
     userMessage.hidden = false;

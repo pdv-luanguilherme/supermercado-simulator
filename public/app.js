@@ -21,7 +21,7 @@ const message = document.getElementById('message');
 const retry = document.getElementById('retry');
 
 const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
+const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
 let starting = null;
 let redirecting = false;

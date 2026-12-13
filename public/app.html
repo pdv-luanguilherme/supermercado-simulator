@@ -7,17 +7,19 @@
   <title>Supermercado - Supermercado Simulator</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-  <header class="topbar">
+<body class="shell">
+  <header class="sidebar">
     <div class="brand">Supermercado Simulator</div>
-    <div class="who">
-      <span id="who">Carregando...</span>
-      <button id="logout" class="ghost small" type="button">Sair</button>
-    </div>
+    <nav class="nav" aria-label="Menu principal">
+      <a href="/app.html" aria-current="page">Visão geral</a>
+      <button id="switch" type="button">Trocar de supermercado</button>
+    </nav>
+    <div class="who"><span id="who">Carregando...</span></div>
+    <button id="logout" class="ghost small" type="button">Sair</button>
   </header>
 
   <main class="page">
-    <p id="loading" class="meta" role="status">Verificando sessao...</p>
+    <p id="loading" class="meta" role="status">Verificando sessão...</p>
     <p id="message" class="message" role="alert" hidden></p>
     <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
 
@@ -33,11 +35,8 @@
         </div>
 
         <p class="meta" id="description"></p>
-        <p class="note">Esta e a area da partida. Produtos, estoque e vendas entram nas proximas etapas.</p>
+        <p class="note">Esta é a área da partida. Produtos, estoque e vendas entram nas próximas etapas.</p>
 
-        <div class="actions">
-          <button id="switch" class="ghost" type="button">Trocar de supermercado</button>
-        </div>
       </section>
     </div>
   </main>
