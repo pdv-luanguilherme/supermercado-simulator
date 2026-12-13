@@ -1,0 +1,14 @@
+# Arquivos que NAO vao para a Vercel (o deploy por git ja os ignora).
+# O server.js e o servidor de desenvolvimento local. Se ele subir,
+# a Vercel o trata como entrada da aplicacao e o executa como funcao.
+server.js
+
+# Segredos locais
+.env
+.env.*
+.env.local
+
+# Metadados locais
+.git
+.freebuff/
+node_modules/
