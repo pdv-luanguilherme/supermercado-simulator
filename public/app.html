@@ -4,18 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Area privada - Supermercado Simulator</title>
+  <title>Supermercado - Supermercado Simulator</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <header class="topbar">
+    <div class="brand">Supermercado Simulator</div>
+    <div class="who">
+      <span id="who">Carregando...</span>
+      <button id="logout" class="ghost small" type="button">Sair</button>
+    </div>
+  </header>
+
   <main class="page">
-    <section class="panel">
-      <h1>Supermercado Simulator</h1>
-      <p class="meta" id="welcome">Carregando...</p>
-      <p class="meta" id="info"></p>
+    <section class="panel partida" id="panel">
+      <div class="partida-head">
+        <div class="sm-logo big" id="logo"></div>
+        <div>
+          <span class="badge active" id="status"></span>
+          <h1 id="name">Carregando...</h1>
+          <p class="sm-slug" id="slug"></p>
+        </div>
+      </div>
+
+      <p class="meta" id="description"></p>
+      <p class="note">Esta e a area da partida. Produtos, estoque e vendas entram nas proximas etapas.</p>
 
       <div class="actions">
-        <button id="logout" type="button">Sair</button>
+        <button id="switch" class="ghost" type="button">Trocar de supermercado</button>
       </div>
     </section>
   </main>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Seus supermercados - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Supermercado Simulator</div>
+    <div class="who">
+      <span id="who">Carregando...</span>
+      <button id="logout" class="ghost small" type="button">Sair</button>
+    </div>
+  </header>
+
+  <main class="page wide">
+    <div class="page-head">
+      <div>
+        <h1>SEUS SUPERMERCADOS</h1>
+        <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
+      </div>
+    </div>
+
+    <section id="grid" class="grid" aria-label="Supermercados"></section>
+
+    <p id="empty" class="empty" hidden>Nenhum supermercado disponivel para a sua conta.</p>
+    <p id="message" class="message" role="alert" hidden></p>
+
+    <section id="admin" class="admin" hidden>
+      <div class="admin-head">
+        <div>
+          <h2>Administracao das partidas</h2>
+          <p class="meta">Somente o Administrador Global ve esta area.</p>
+        </div>
+        <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="form-dialog" class="dialog">
+    <form id="form" novalidate>
+      <h2 id="form-title">Novo supermercado</h2>
+      <p class="subtitle" id="form-subtitle">Os dados valem so para esta partida.</p>
+
+      <label for="f-name">Nome</label>
+      <input id="f-name" maxlength="80" required autocomplete="off">
+
+      <div class="row">
+        <div class="field">
+          <label for="f-slug">Identificador</label>
+          <input id="f-slug" maxlength="40" placeholder="mercado-centro" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="field" id="status-field">
+          <label for="f-status">Situacao inicial</label>
+          <select id="f-status">
+            <option value="active">Ativa</option>
+            <option value="paused">Pausada</option>
+          </select>
+        </div>
+      </div>
+
+      <label for="f-description">Descricao (opcional)</label>
+      <input id="f-description" maxlength="300" autocomplete="off">
+
+      <label for="f-logo">Logotipo - endereco da imagem (opcional)</label>
+      <input id="f-logo" maxlength="300" placeholder="https://..." autocomplete="off"
+             autocapitalize="none" spellcheck="false">
+
+      <div class="row">
+        <div class="field">
+          <label for="f-primary">Cor principal</label>
+          <input id="f-primary" type="color" value="#12805a">
+        </div>
+        <div class="field">
+          <label for="f-secondary">Cor secundaria</label>
+          <input id="f-secondary" type="color" value="#0d6044">
+        </div>
+      </div>
+
+      <section id="members" class="members" hidden>
+        <h3>Participantes</h3>
+        <ul id="member-list" class="member-list"></ul>
+        <div class="member-add">
+          <input id="member-username" maxlength="32" placeholder="usuario" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
+          <button id="member-add" class="ghost small" type="button">Adicionar</button>
+        </div>
+        <p class="meta">Sem participante aqui, o usuario nao ve esta partida.</p>
+      </section>
+
+      <p id="form-message" class="message" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button id="form-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="form-save" class="primary" type="submit">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/supermercados.js"></script>
+</body>
+</html>

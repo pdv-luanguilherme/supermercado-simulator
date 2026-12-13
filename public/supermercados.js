@@ -1,0 +1,382 @@
+'use strict';
+
+// Tela de selecao de supermercados (partidas).
+// Os dados vem sempre da API privada. A permissao e conferida no servidor.
+
+const who = document.getElementById('who');
+const logout = document.getElementById('logout');
+const hint = document.getElementById('hint');
+const grid = document.getElementById('grid');
+const emptyBox = document.getElementById('empty');
+const message = document.getElementById('message');
+const admin = document.getElementById('admin');
+const newButton = document.getElementById('new-supermarket');
+
+const dialog = document.getElementById('form-dialog');
+const form = document.getElementById('form');
+const formTitle = document.getElementById('form-title');
+const formSubtitle = document.getElementById('form-subtitle');
+const formMessage = document.getElementById('form-message');
+const formSave = document.getElementById('form-save');
+const formCancel = document.getElementById('form-cancel');
+const fName = document.getElementById('f-name');
+const fSlug = document.getElementById('f-slug');
+const fStatus = document.getElementById('f-status');
+const statusField = document.getElementById('status-field');
+const fDescription = document.getElementById('f-description');
+const fLogo = document.getElementById('f-logo');
+const fPrimary = document.getElementById('f-primary');
+const fSecondary = document.getElementById('f-secondary');
+const membersBox = document.getElementById('members');
+const memberList = document.getElementById('member-list');
+const memberInput = document.getElementById('member-username');
+const memberAdd = document.getElementById('member-add');
+
+const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
+
+let user = null;
+let supermarkets = [];
+let editing = null;
+
+class ApiError extends Error {
+  constructor(text, status) {
+    super(text);
+    this.status = status;
+  }
+}
+
+async function api(path, method, body) {
+  const options = { method, credentials: 'same-origin', headers: {} };
+  if (body !== undefined) {
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+
+  const res = await fetch(path, options);
+  if (res.status === 401) {
+    location.replace('/');
+    throw new ApiError('Sessao encerrada.', 401);
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || 'Falha na operacao.', res.status);
+  return data;
+}
+
+function showMessage(text, ok) {
+  message.textContent = text;
+  message.classList.toggle('ok', Boolean(ok));
+  message.hidden = false;
+}
+
+function hideMessage() {
+  message.hidden = true;
+  message.textContent = '';
+}
+
+function initials(name) {
+  return String(name || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
+}
+
+function button(label, className, onClick) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = className;
+  el.textContent = label;
+  el.addEventListener('click', onClick);
+  return el;
+}
+
+function logoBox(sm, extraClass) {
+  const box = document.createElement('div');
+  box.className = `sm-logo ${extraClass || ''}`.trim();
+
+  if (sm.logoUrl) {
+    const img = document.createElement('img');
+    img.src = sm.logoUrl;
+    img.alt = '';
+    img.addEventListener('error', () => {
+      box.textContent = initials(sm.name);
+    });
+    box.append(img);
+  } else {
+    box.textContent = initials(sm.name);
+  }
+
+  return box;
+}
+
+function buildCard(sm) {
+  const card = document.createElement('article');
+  card.className = 'sm-card';
+  card.style.setProperty('--p', sm.primaryColor);
+  card.style.setProperty('--s', sm.secondaryColor);
+
+  const top = document.createElement('div');
+  top.className = 'sm-top';
+
+  const badge = document.createElement('span');
+  badge.className = `badge ${sm.status}`;
+  badge.textContent = STATUS_LABEL[sm.status] || sm.status;
+
+  top.append(logoBox(sm), badge);
+
+  const name = document.createElement('h2');
+  name.textContent = sm.name;
+
+  const slug = document.createElement('p');
+  slug.className = 'sm-slug';
+  slug.textContent = `@${sm.slug}`;
+
+  card.append(top, name, slug);
+
+  if (sm.description) {
+    const desc = document.createElement('p');
+    desc.className = 'sm-desc';
+    desc.textContent = sm.description;
+    card.append(desc);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'sm-actions';
+
+  const enter = button('ENTRAR', 'primary enter', () => enterSupermarket(sm, enter));
+  if (sm.status !== 'active') {
+    enter.disabled = true;
+    enter.textContent = String(STATUS_LABEL[sm.status] || sm.status).toUpperCase();
+  }
+  actions.append(enter);
+
+  if (user.role === 'global_admin') {
+    const tools = document.createElement('div');
+    tools.className = 'sm-tools';
+    tools.append(button('Editar', 'ghost small', () => openForm(sm)));
+    if (sm.status === 'active') {
+      tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
+    }
+    if (sm.status === 'paused') {
+      tools.append(button('Reativar', 'ghost small', () => changeStatus(sm, 'active')));
+    }
+    if (sm.status !== 'closed') {
+      tools.append(button('Encerrar', 'ghost small danger', () => closeSupermarket(sm)));
+    }
+    actions.append(tools);
+  }
+
+  card.append(actions);
+  return card;
+}
+
+function render() {
+  grid.textContent = '';
+  grid.hidden = supermarkets.length === 0;
+  emptyBox.hidden = supermarkets.length > 0;
+
+  for (const sm of supermarkets) grid.append(buildCard(sm));
+
+  hint.textContent = user.role === 'global_admin'
+    ? 'Como Administrador Global voce ve todas as partidas.'
+    : 'Escolha uma partida ativa para entrar.';
+}
+
+async function loadAll() {
+  const me = await api('/api/auth/me', 'GET');
+  user = me.user;
+  who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+  admin.hidden = user.role !== 'global_admin';
+
+  const data = await api('/api/supermarkets', 'GET');
+  supermarkets = data.supermarkets || [];
+  render();
+}
+
+async function enterSupermarket(sm, el) {
+  hideMessage();
+  el.disabled = true;
+  try {
+    await api('/api/supermarkets/select', 'POST', { id: sm.id });
+    location.replace('/app.html');
+  } catch (err) {
+    showMessage(err.message);
+    el.disabled = false;
+  }
+}
+
+async function changeStatus(sm, status) {
+  hideMessage();
+  try {
+    await api('/api/supermarkets/status', 'POST', { id: sm.id, status });
+    await loadAll();
+    showMessage(status === 'paused' ? 'Partida pausada.' : 'Partida reativada.', true);
+  } catch (err) {
+    showMessage(err.message);
+  }
+}
+
+async function closeSupermarket(sm) {
+  const ok = window.confirm(
+    `Encerrar a partida "${sm.name}"? Ela nao pode ser reaberta depois.`
+  );
+  if (!ok) return;
+  await changeStatus(sm, 'closed');
+}
+
+function fillForm(sm) {
+  fName.value = sm ? sm.name : '';
+  fSlug.value = sm ? sm.slug : '';
+  fDescription.value = sm ? sm.description || '' : '';
+  fLogo.value = sm ? sm.logoUrl || '' : '';
+  fPrimary.value = sm ? sm.primaryColor : '#12805a';
+  fSecondary.value = sm ? sm.secondaryColor : '#0d6044';
+  fStatus.value = sm && sm.status === 'paused' ? 'paused' : 'active';
+  statusField.hidden = Boolean(sm);
+}
+
+function formError(text) {
+  formMessage.textContent = text;
+  formMessage.hidden = !text;
+}
+
+async function loadMembers(id) {
+  memberList.textContent = '';
+  const data = await api(`/api/supermarkets/members?id=${encodeURIComponent(id)}`, 'GET');
+
+  if (!data.members.length) {
+    const item = document.createElement('li');
+    item.className = 'meta';
+    item.textContent = 'Nenhum participante.';
+    memberList.append(item);
+    return;
+  }
+
+  for (const member of data.members) {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = member.username;
+
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = member.role === 'admin' ? 'Administrador' : 'Jogador';
+
+    const remove = button('Remover', 'ghost small danger', async () => {
+      try {
+        await api('/api/supermarkets/members', 'POST', {
+          id,
+          action: 'remove',
+          username: member.username
+        });
+        await loadMembers(id);
+      } catch (err) {
+        formError(err.message);
+      }
+    });
+
+    item.append(name, tag, remove);
+    memberList.append(item);
+  }
+}
+
+async function openForm(sm) {
+  editing = sm || null;
+  fillForm(editing);
+  formError('');
+  formTitle.textContent = editing ? 'Editar supermercado' : 'Novo supermercado';
+  formSubtitle.textContent = editing
+    ? 'A situacao muda pelos botoes Pausar, Reativar e Encerrar.'
+    : 'Os dados valem so para esta partida.';
+
+  membersBox.hidden = !editing;
+  if (editing) {
+    await loadMembers(editing.id).catch((err) => formError(err.message));
+  }
+
+  dialog.showModal();
+  fName.focus();
+}
+
+async function saveForm(event) {
+  event.preventDefault();
+  formError('');
+
+  const payload = {
+    name: fName.value.trim(),
+    slug: fSlug.value.trim(),
+    description: fDescription.value.trim(),
+    logoUrl: fLogo.value.trim(),
+    primaryColor: fPrimary.value,
+    secondaryColor: fSecondary.value
+  };
+
+  if (payload.name.length < 2) {
+    formError('Informe o nome do supermercado.');
+    return;
+  }
+
+  formSave.disabled = true;
+  try {
+    if (editing) {
+      await api('/api/supermarkets/save', 'POST', { id: editing.id, ...payload });
+    } else {
+      await api('/api/supermarkets', 'POST', { ...payload, status: fStatus.value });
+    }
+
+    dialog.close();
+    await loadAll();
+    showMessage(editing ? 'Supermercado atualizado.' : 'Supermercado criado.', true);
+  } catch (err) {
+    formError(err.message);
+  } finally {
+    formSave.disabled = false;
+  }
+}
+
+newButton.addEventListener('click', () => openForm(null));
+form.addEventListener('submit', saveForm);
+formCancel.addEventListener('click', () => dialog.close());
+
+memberAdd.addEventListener('click', async () => {
+  if (!editing) return;
+  formError('');
+  const username = memberInput.value.trim();
+  if (!username) {
+    formError('Informe o usuario.');
+    return;
+  }
+
+  memberAdd.disabled = true;
+  try {
+    await api('/api/supermarkets/members', 'POST', {
+      id: editing.id,
+      action: 'add',
+      username
+    });
+    memberInput.value = '';
+    await loadMembers(editing.id);
+  } catch (err) {
+    formError(err.message);
+  } finally {
+    memberAdd.disabled = false;
+  }
+});
+
+logout.addEventListener('click', async () => {
+  logout.disabled = true;
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (err) {
+    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
+  }
+  location.replace('/');
+});
+
+loadAll().catch((err) => {
+  if (err.status === 401) return;
+  showMessage(err.message || 'Sem conexao com o servidor.');
+});

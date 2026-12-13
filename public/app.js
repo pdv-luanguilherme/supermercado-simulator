@@ -1,38 +1,85 @@
 'use strict';
 
-// Pagina protegida provisoria. Os dados vem sempre da API privada.
-// Toda aplicacao futura (ERP, PDV, banco, WhatsApp, admin) repete este padrao:
-// chama /api/auth/me, e se receber 401, volta para o login.
+// Area da partida escolhida. A escolha fica no cookie smsm (HttpOnly);
+// o servidor revalida o vinculo do usuario a cada pedido.
 
-const welcome = document.getElementById('welcome');
-const info = document.getElementById('info');
+const who = document.getElementById('who');
 const logout = document.getElementById('logout');
+const panel = document.getElementById('panel');
+const logo = document.getElementById('logo');
+const statusBox = document.getElementById('status');
+const name = document.getElementById('name');
+const slug = document.getElementById('slug');
+const description = document.getElementById('description');
+const switchButton = document.getElementById('switch');
 
-const ROLE_LABEL = {
-  global_admin: 'Administrador Global',
-  user: 'Usuario'
-};
+const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
+
+function initials(text) {
+  return String(text || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
+}
 
 async function load() {
-  try {
-    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
-    if (res.status === 401) {
-      location.replace('/');
-      return;
-    }
-
-    const data = await res.json();
-    if (!res.ok) {
-      welcome.textContent = 'Falha ao carregar a sessao.';
-      return;
-    }
-
-    welcome.textContent = `Bem-vindo, ${data.user.username}.`;
-    info.textContent = `Perfil: ${ROLE_LABEL[data.user.role] || data.user.role}`;
-  } catch (err) {
-    welcome.textContent = 'Sem conexao com o servidor.';
+  const meRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+  if (meRes.status === 401) {
+    location.replace('/');
+    return;
   }
+
+  const me = await meRes.json();
+  who.textContent = `${me.user.username} - ${ROLE_LABEL[me.user.role] || me.user.role}`;
+
+  const res = await fetch('/api/supermarkets/current', { credentials: 'same-origin' });
+  if (res.status === 401) {
+    location.replace('/');
+    return;
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    name.textContent = 'Falha ao carregar a partida.';
+    return;
+  }
+
+  const sm = data.supermarket;
+  if (!sm) {
+    location.replace('/supermercados.html');
+    return;
+  }
+
+  panel.style.setProperty('--p', sm.primaryColor);
+  panel.style.setProperty('--s', sm.secondaryColor);
+
+  if (sm.logoUrl) {
+    const img = document.createElement('img');
+    img.src = sm.logoUrl;
+    img.alt = '';
+    img.addEventListener('error', () => {
+      logo.textContent = initials(sm.name);
+    });
+    logo.append(img);
+  } else {
+    logo.textContent = initials(sm.name);
+  }
+
+  statusBox.className = `badge ${sm.status}`;
+  statusBox.textContent = STATUS_LABEL[sm.status] || sm.status;
+  name.textContent = sm.name;
+  slug.textContent = `@${sm.slug}`;
+  description.textContent = sm.description || '';
+  document.title = `${sm.name} - Supermercado Simulator`;
 }
+
+switchButton.addEventListener('click', () => {
+  location.href = '/supermercados.html';
+});
 
 logout.addEventListener('click', async () => {
   logout.disabled = true;
@@ -44,4 +91,6 @@ logout.addEventListener('click', async () => {
   location.replace('/');
 });
 
-load();
+load().catch(() => {
+  name.textContent = 'Sem conexao com o servidor.';
+});

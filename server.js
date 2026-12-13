@@ -17,7 +17,13 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const ROUTES = {
   '/api/auth/login': './api/auth/login.js',
   '/api/auth/logout': './api/auth/logout.js',
-  '/api/auth/me': './api/auth/me.js'
+  '/api/auth/me': './api/auth/me.js',
+  '/api/supermarkets': './api/supermarkets/index.js',
+  '/api/supermarkets/save': './api/supermarkets/save.js',
+  '/api/supermarkets/status': './api/supermarkets/status.js',
+  '/api/supermarkets/members': './api/supermarkets/members.js',
+  '/api/supermarkets/select': './api/supermarkets/select.js',
+  '/api/supermarkets/current': './api/supermarkets/current.js'
 };
 
 const TYPES = {

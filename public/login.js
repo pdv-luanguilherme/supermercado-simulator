@@ -20,7 +20,7 @@ function clear() {
 // Sessao ja aberta? Vai direto para a area privada.
 fetch('/api/auth/me', { credentials: 'same-origin' })
   .then((res) => {
-    if (res.ok) location.replace('/app.html');
+    if (res.ok) location.replace('/supermercados.html');
   })
   .catch(() => {});
 
@@ -50,7 +50,7 @@ form.addEventListener('submit', async (event) => {
     const data = await res.json().catch(() => ({}));
 
     if (res.ok) {
-      location.replace('/app.html');
+      location.replace('/supermercados.html');
       return;
     }
 

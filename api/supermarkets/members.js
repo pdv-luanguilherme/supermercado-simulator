@@ -1,0 +1,103 @@
+'use strict';
+
+// GET  /api/supermarkets/members?id=UUID  -> participantes da partida
+// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username }
+// Somente global_admin. Sem vinculo o usuario nao entra na partida.
+
+const { db } = require('../../lib/db');
+const { json, readJson } = require('../../lib/http');
+const { getSessionUser } = require('../../lib/auth');
+const { loadSupermarket } = require('../../lib/supermarkets');
+
+async function findUser(username) {
+  const { data, error } = await db()
+    .from('users')
+    .select('id, username')
+    .eq('username', username)
+    .maybeSingle();
+
+  if (error) throw new Error(`ler usuario: ${error.message}`);
+  return data || null;
+}
+
+module.exports = async function handler(req, res) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    return json(res, 405, { error: 'Metodo nao permitido.' });
+  }
+
+  try {
+    const user = await getSessionUser(req);
+    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+    if (user.role !== 'global_admin') {
+      return json(res, 403, { error: 'Somente o Administrador Global cuida dos participantes.' });
+    }
+
+    if (req.method === 'GET') {
+      const url = new URL(req.url, 'http://localhost');
+      const supermarket = await loadSupermarket(url.searchParams.get('id'));
+      if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+
+      const { data, error } = await db()
+        .from('supermarket_members')
+        .select('role, created_at, user:users(id, username, role)')
+        .eq('supermarket_id', supermarket.id);
+
+      if (error) throw new Error(`listar participantes: ${error.message}`);
+
+      const members = (data || [])
+        .filter((row) => row.user)
+        .map((row) => ({
+          id: row.user.id,
+          username: row.user.username,
+          accountRole: row.user.role,
+          role: row.role
+        }))
+        .sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+
+      return json(res, 200, { members });
+    }
+
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return json(res, 400, { error: 'Dados invalidos.' });
+    }
+
+    const supermarket = await loadSupermarket(body.id);
+    if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    if (!username) return json(res, 400, { error: 'Informe o usuario.' });
+
+    const target = await findUser(username);
+    if (!target) return json(res, 404, { error: 'Usuario nao encontrado.' });
+
+    if (body.action === 'remove') {
+      const { error } = await db()
+        .from('supermarket_members')
+        .delete()
+        .eq('supermarket_id', supermarket.id)
+        .eq('user_id', target.id);
+
+      if (error) throw new Error(`remover participante: ${error.message}`);
+      return json(res, 200, { ok: true });
+    }
+
+    if (body.action !== 'add') return json(res, 400, { error: 'Acao invalida.' });
+
+    const { error } = await db()
+      .from('supermarket_members')
+      .upsert(
+        { supermarket_id: supermarket.id, user_id: target.id, role: 'player' },
+        { onConflict: 'supermarket_id,user_id', ignoreDuplicates: true }
+      );
+
+    if (error) throw new Error(`adicionar participante: ${error.message}`);
+    return json(res, 200, { ok: true });
+  } catch (err) {
+    console.error('[supermarkets/members]', err.message);
+    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+  }
+};
