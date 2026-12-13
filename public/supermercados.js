@@ -430,6 +430,42 @@ async function saveForm(event) {
 }
 
 newButton.addEventListener('click', () => openForm(null));
+
+// Cadastro de usuarios (somente global_admin; o servidor confere).
+const userDialog = document.getElementById('user-dialog');
+const userForm = document.getElementById('user-form');
+const userMessage = document.getElementById('user-message');
+const userSave = document.getElementById('user-save');
+const uUsername = document.getElementById('u-username');
+const uPassword = document.getElementById('u-password');
+
+document.getElementById('new-user').addEventListener('click', () => {
+  userForm.reset();
+  userMessage.hidden = true;
+  userDialog.showModal();
+  uUsername.focus();
+});
+document.getElementById('user-cancel').addEventListener('click', () => userDialog.close());
+
+userForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  userMessage.hidden = true;
+  userSave.disabled = true;
+  try {
+    const data = await api('/api/users', 'POST', {
+      username: uUsername.value.trim(),
+      password: uPassword.value
+    });
+    userDialog.close();
+    userForm.reset();
+    showMessage(`Usuario "${data.user.username}" criado.`, true);
+  } catch (err) {
+    userMessage.textContent = err.message;
+    userMessage.hidden = false;
+  } finally {
+    userSave.disabled = false;
+  }
+});
 form.addEventListener('submit', saveForm);
 formCancel.addEventListener('click', () => dialog.close());
 

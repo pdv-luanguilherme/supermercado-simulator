@@ -39,6 +39,7 @@
             <h2>Administracao das partidas</h2>
             <p class="meta">Somente o Administrador Global ve esta area.</p>
           </div>
+          <button id="new-user" class="ghost" type="button">NOVO USUARIO</button>
           <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
         </div>
       </section>
@@ -106,6 +107,27 @@
       <div class="dialog-actions">
         <button id="form-cancel" class="ghost" type="button">Cancelar</button>
         <button id="form-save" class="primary" type="submit">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-dialog" class="dialog">
+    <form id="user-form" novalidate>
+      <h2>Novo usuario</h2>
+      <p class="subtitle">Depois, adicione o usuario em Editar, na partida.</p>
+
+      <label for="u-username">Usuario</label>
+      <input id="u-username" maxlength="32" required autocomplete="off"
+             autocapitalize="none" spellcheck="false">
+
+      <label for="u-password">Senha (minimo 8 caracteres)</label>
+      <input id="u-password" type="password" maxlength="72" required autocomplete="new-password">
+
+      <p id="user-message" class="message" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button id="user-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="user-save" class="primary" type="submit">Criar</button>
       </div>
     </form>
   </dialog>

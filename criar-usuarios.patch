@@ -1,0 +1,181 @@
+diff --git a/api/users.js b/api/users.js
+new file mode 100644
+index 0000000..821497b
+--- /dev/null
++++ b/api/users.js
+@@ -0,0 +1,63 @@
++'use strict';
++
++// POST /api/users  { username, password }  -> cria uma conta comum
++// Somente global_admin. Nao existe cadastro publico.
++
++const bcrypt = require('bcryptjs');
++const { db } = require('../lib/db');
++const { json, onlyMethod, readJson } = require('../lib/http');
++const { getSessionUser } = require('../lib/auth');
++
++module.exports = async function handler(req, res) {
++  if (!onlyMethod(req, res, 'POST')) return;
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++    if (user.role !== 'global_admin') {
++      return json(res, 403, { error: 'Somente o Administrador Global pode criar usuarios.' });
++    }
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
++    const password = typeof body.password === 'string' ? body.password : '';
++
++    if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
++      return json(res, 400, {
++        error: 'Usuario invalido. Use de 3 a 32 caracteres: letras sem acento, numeros, ponto, hifen ou sublinhado.'
++      });
++    }
++    // bcrypt so considera os primeiros 72 bytes.
++    if (password.length < 8 || Buffer.byteLength(password) > 72) {
++      return json(res, 400, { error: 'A senha deve ter de 8 a 72 caracteres.' });
++    }
++
++    // O papel e fixo: esta rota nunca cria administrador.
++    const { error } = await db()
++      .from('users')
++      .insert({
++        username,
++        password_hash: await bcrypt.hash(password, 12),
++        role: 'user',
++        status: 'active',
++        password_changed_at: new Date().toISOString(),
++        created_by: user.id
++      });
++
++    if (error && error.code === '23505') {
++      return json(res, 409, { error: `O usuario "${username}" ja existe.` });
++    }
++    if (error) throw new Error(`criar usuario: ${error.message}`);
++
++    return json(res, 201, { user: { username, role: 'user' } });
++  } catch (err) {
++    console.error('[users]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++};
+diff --git a/package.json b/package.json
+index f43cf1c..0f2f4b8 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js"
++    "check": "node --check server.js && node --check api/users.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/supermercados.html b/public/supermercados.html
+index 5bbd48b..4183eaa 100644
+--- a/public/supermercados.html
++++ b/public/supermercados.html
+@@ -39,6 +39,7 @@
+             <h2>Administracao das partidas</h2>
+             <p class="meta">Somente o Administrador Global ve esta area.</p>
+           </div>
++          <button id="new-user" class="ghost" type="button">NOVO USUARIO</button>
+           <button id="new-supermarket" class="primary" type="button">NOVO SUPERMERCADO</button>
+         </div>
+       </section>
+@@ -110,6 +111,27 @@
+     </form>
+   </dialog>
+ 
++  <dialog id="user-dialog" class="dialog">
++    <form id="user-form" novalidate>
++      <h2>Novo usuario</h2>
++      <p class="subtitle">Depois, adicione o usuario em Editar, na partida.</p>
++
++      <label for="u-username">Usuario</label>
++      <input id="u-username" maxlength="32" required autocomplete="off"
++             autocapitalize="none" spellcheck="false">
++
++      <label for="u-password">Senha (minimo 8 caracteres)</label>
++      <input id="u-password" type="password" maxlength="72" required autocomplete="new-password">
++
++      <p id="user-message" class="message" role="alert" hidden></p>
++
++      <div class="dialog-actions">
++        <button id="user-cancel" class="ghost" type="button">Cancelar</button>
++        <button id="user-save" class="primary" type="submit">Criar</button>
++      </div>
++    </form>
++  </dialog>
++
+   <script src="/supermercados.js"></script>
+ </body>
+ </html>
+diff --git a/public/supermercados.js b/public/supermercados.js
+index cb5bb8e..b0e3ab8 100644
+--- a/public/supermercados.js
++++ b/public/supermercados.js
+@@ -430,6 +430,42 @@ async function saveForm(event) {
+ }
+ 
+ newButton.addEventListener('click', () => openForm(null));
++
++// Cadastro de usuarios (somente global_admin; o servidor confere).
++const userDialog = document.getElementById('user-dialog');
++const userForm = document.getElementById('user-form');
++const userMessage = document.getElementById('user-message');
++const userSave = document.getElementById('user-save');
++const uUsername = document.getElementById('u-username');
++const uPassword = document.getElementById('u-password');
++
++document.getElementById('new-user').addEventListener('click', () => {
++  userForm.reset();
++  userMessage.hidden = true;
++  userDialog.showModal();
++  uUsername.focus();
++});
++document.getElementById('user-cancel').addEventListener('click', () => userDialog.close());
++
++userForm.addEventListener('submit', async (event) => {
++  event.preventDefault();
++  userMessage.hidden = true;
++  userSave.disabled = true;
++  try {
++    const data = await api('/api/users', 'POST', {
++      username: uUsername.value.trim(),
++      password: uPassword.value
++    });
++    userDialog.close();
++    userForm.reset();
++    showMessage(`Usuario "${data.user.username}" criado.`, true);
++  } catch (err) {
++    userMessage.textContent = err.message;
++    userMessage.hidden = false;
++  } finally {
++    userSave.disabled = false;
++  }
++});
+ form.addEventListener('submit', saveForm);
+ formCancel.addEventListener('click', () => dialog.close());
+ 
+diff --git a/server.js b/server.js
+index 11e7d5d..ae673ac 100644
+--- a/server.js
++++ b/server.js
+@@ -18,6 +18,7 @@ const ROUTES = {
+   '/api/auth/login': './api/auth/login.js',
+   '/api/auth/logout': './api/auth/logout.js',
+   '/api/auth/me': './api/auth/me.js',
++  '/api/users': './api/users.js',
+   '/api/supermarkets': './api/supermarkets/index.js',
+   '/api/supermarkets/save': './api/supermarkets/save.js',
+   '/api/supermarkets/status': './api/supermarkets/status.js',
