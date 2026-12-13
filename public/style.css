@@ -1,0 +1,156 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #0f1b16;
+  --card: #ffffff;
+  --text: #15221d;
+  --muted: #5b6b64;
+  --line: #d6e0db;
+  --accent: #12805a;
+  --accent-dark: #0d6044;
+  --danger: #b3261e;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+}
+
+body.centered {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--card);
+  border-radius: 12px;
+  padding: 28px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+}
+
+h1 {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
+  letter-spacing: .2px;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+
+.subtitle {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  padding: 11px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 1rem;
+  color: var(--text);
+  background: #fbfdfc;
+}
+
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+button {
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--accent-dark);
+}
+
+button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.message {
+  margin: 14px 0 0;
+  font-size: .9rem;
+  color: var(--danger);
+}
+
+.message.ok {
+  color: var(--accent);
+}
+
+/* Pagina protegida */
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 40px 24px;
+}
+
+.panel {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 28px;
+}
+
+.meta {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+.actions {
+  margin-top: 24px;
+  display: flex;
+  gap: 12px;
+}
+
+.actions button {
+  width: auto;
+  padding: 10px 18px;
+  background: #33473d;
+}
+
+.actions button:hover {
+  background: #24352d;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card, .panel {
+    animation: rise .18s ease-out;
+  }
+  @keyframes rise {
+    from { transform: translateY(6px); opacity: .6; }
+    to { transform: none; opacity: 1; }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "supermercado-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Supermercado Simulator - autenticacao compartilhada",
+  "scripts": {
+    "dev": "node server.js",
+    "check": "node --check server.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check public/login.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "bcryptjs": "^2.4.3"
+  }
+}
