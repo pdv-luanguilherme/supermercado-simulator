@@ -6,22 +6,19 @@
 // A tela so aparece depois que /api/auth/me confirma a sessao.
 // Falha de rede ou erro 5xx mostra "Tentar de novo"; nao desloga.
 
-const who = document.getElementById('who');
-const logout = document.getElementById('logout');
-const panel = document.getElementById('panel');
-const logo = document.getElementById('logo');
-const statusBox = document.getElementById('status');
-const name = document.getElementById('name');
-const slug = document.getElementById('slug');
-const description = document.getElementById('description');
-const switchButton = document.getElementById('switch');
-const loading = document.getElementById('loading');
-const content = document.getElementById('content');
-const message = document.getElementById('message');
-const retry = document.getElementById('retry');
+const $ = (id) => document.getElementById(id);
 
-const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+const who = $('who');
+const logout = $('logout');
+const appBody = $('app-body');
+const loading = $('loading');
+const content = $('content');
+const message = $('message');
+const retry = $('retry');
+
+const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
 const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+const MEMBER_ROLE_LABEL = { global_admin: 'Administrador Global', admin: 'Administrador da partida', player: 'Jogador' };
 
 let starting = null;
 let redirecting = false;
@@ -61,28 +58,54 @@ function initials(text) {
     .toUpperCase();
 }
 
-function showSupermarket(sm) {
-  panel.style.setProperty('--p', sm.primaryColor);
-  panel.style.setProperty('--s', sm.secondaryColor);
-
-  logo.textContent = '';
+function fillLogo(box, sm) {
+  box.textContent = '';
   if (sm.logoUrl) {
     const img = document.createElement('img');
     img.src = sm.logoUrl;
     img.alt = '';
     img.addEventListener('error', () => {
-      logo.textContent = initials(sm.name);
+      box.textContent = initials(sm.name);
     });
-    logo.append(img);
+    box.append(img);
   } else {
-    logo.textContent = initials(sm.name);
+    box.textContent = initials(sm.name);
   }
+}
 
-  statusBox.className = `badge ${sm.status}`;
-  statusBox.textContent = STATUS_LABEL[sm.status] || sm.status;
-  name.textContent = sm.name;
-  slug.textContent = `@${sm.slug}`;
-  description.textContent = sm.description || '';
+function formatDate(value) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function showSupermarket(sm, user) {
+  // Identidade da partida: so faixas, logotipo e destaques; o texto fica neutro.
+  appBody.style.setProperty('--p', sm.primaryColor);
+  appBody.style.setProperty('--s', sm.secondaryColor);
+
+  fillLogo($('logo'), sm);
+  fillLogo($('panel-logo'), sm);
+
+  const statusText = STATUS_LABEL[sm.status] || sm.status;
+  const badge = $('status');
+  badge.className = `badge ${sm.status}`;
+  badge.textContent = statusText;
+
+  $('store-name').textContent = sm.name;
+  $('store-slug').textContent = `@${sm.slug}`;
+  $('crumb-name').textContent = sm.name;
+  $('name').textContent = sm.name;
+  $('slug').textContent = `@${sm.slug}`;
+  $('description').textContent = sm.description || '';
+
+  $('user-chip').textContent = user.username;
+  $('st-status').textContent = statusText;
+  $('st-role').textContent = MEMBER_ROLE_LABEL[sm.role] || sm.role || '-';
+  $('st-user').textContent = user.username;
+  $('st-started').textContent = formatDate(sm.startedAt);
+
   document.title = `${sm.name} - Supermercado Simulator`;
 }
 
@@ -140,11 +163,13 @@ async function runStart() {
 
   const data = await res.json().catch(() => ({}));
   if (!data.supermarket) {
-    location.replace('/supermercados.html');
+    // Sem partida valida (nao escolhida, pausada, encerrada, sem vinculo): volta a selecao.
+    const reason = data.reason && data.reason !== 'none' ? `?aviso=${encodeURIComponent(data.reason)}` : '';
+    location.replace(`/supermercados.html${reason}`);
     return;
   }
 
-  showSupermarket(data.supermarket);
+  showSupermarket(data.supermarket, me.user);
 }
 
 function start() {
@@ -154,10 +179,6 @@ function start() {
   });
   return starting;
 }
-
-switchButton.addEventListener('click', () => {
-  location.href = '/supermercados.html';
-});
 
 retry.addEventListener('click', () => {
   start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));

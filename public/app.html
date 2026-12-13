@@ -7,39 +7,100 @@
   <title>Supermercado - Supermercado Simulator</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body class="shell">
-  <header class="sidebar">
-    <div class="brand">Supermercado Simulator</div>
-    <nav class="nav" aria-label="Menu principal">
-      <a href="/app.html" aria-current="page">Visão geral</a>
-      <button id="switch" type="button">Trocar de supermercado</button>
+<body class="shell app" id="app-body">
+  <aside class="sidebar" aria-label="Menu do supermercado">
+    <div class="store">
+      <div class="sm-logo" id="logo" aria-hidden="true"></div>
+      <div class="store-text">
+        <strong id="store-name">Carregando...</strong>
+        <span id="store-slug"></span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="Módulos">
+      <a href="/app.html" aria-current="page">Painel</a>
+      <p class="side-title">Operação</p>
+      <span class="nav-item soon" aria-disabled="true">PDV - Frente de caixa <small>Em breve</small></span>
+      <span class="nav-item soon" aria-disabled="true">Produtos <small>Em breve</small></span>
+      <span class="nav-item soon" aria-disabled="true">Estoque <small>Em breve</small></span>
+      <span class="nav-item soon" aria-disabled="true">Compras <small>Em breve</small></span>
+      <p class="side-title">Gestão</p>
+      <span class="nav-item soon" aria-disabled="true">Financeiro <small>Em breve</small></span>
+      <span class="nav-item soon" aria-disabled="true">Relatórios <small>Em breve</small></span>
     </nav>
-    <div class="who"><span id="who">Carregando...</span></div>
-    <button id="logout" class="ghost small" type="button">Sair</button>
-  </header>
 
-  <main class="page">
-    <p id="loading" class="meta" role="status">Verificando sessão...</p>
-    <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div class="side-foot">
+      <div class="who"><span id="who">Carregando...</span></div>
+      <a class="side-link" href="/supermercados.html" id="switch">Trocar de supermercado</a>
+      <button id="logout" class="ghost small" type="button">Sair</button>
+    </div>
+  </aside>
 
-    <div id="content" hidden>
-      <section class="panel partida" id="panel">
-        <div class="partida-head">
-          <div class="sm-logo big" id="logo"></div>
-          <div>
-            <span class="badge active" id="status"></span>
-            <h1 id="name">Carregando...</h1>
-            <p class="sm-slug" id="slug"></p>
-          </div>
+  <div class="main-col">
+    <header class="topbar">
+      <div class="crumb">
+        <span class="crumb-label">Partida atual</span>
+        <strong id="crumb-name">-</strong>
+      </div>
+      <div class="topbar-right">
+        <span class="badge active" id="status">-</span>
+        <span class="user-chip" id="user-chip">-</span>
+      </div>
+    </header>
+
+    <main class="page">
+      <p id="loading" class="meta" role="status">Verificando sessão...</p>
+      <p id="message" class="message" role="alert" hidden></p>
+      <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+
+      <div id="content" hidden>
+        <div class="page-head">
+          <h1>Painel</h1>
+          <p class="meta">Visão geral da partida.</p>
         </div>
 
-        <p class="meta" id="description"></p>
-        <p class="note">Esta é a área da partida. Produtos, estoque e vendas entram nas próximas etapas.</p>
+        <section class="panel partida" id="panel">
+          <div class="partida-head">
+            <div class="sm-logo big" id="panel-logo"></div>
+            <div>
+              <h2 id="name" class="partida-name">-</h2>
+              <p class="sm-slug" id="slug"></p>
+              <p class="meta" id="description"></p>
+            </div>
+          </div>
+        </section>
 
-      </section>
-    </div>
-  </main>
+        <section class="stats" aria-label="Resumo da partida">
+          <article class="stat">
+            <span class="stat-label">Situação</span>
+            <strong id="st-status">-</strong>
+          </article>
+          <article class="stat">
+            <span class="stat-label">Seu papel</span>
+            <strong id="st-role">-</strong>
+          </article>
+          <article class="stat">
+            <span class="stat-label">Usuário conectado</span>
+            <strong id="st-user">-</strong>
+          </article>
+          <article class="stat">
+            <span class="stat-label">Iniciada em</span>
+            <strong id="st-started">-</strong>
+          </article>
+        </section>
+
+        <h2 class="section-title">Módulos</h2>
+        <section class="modules" aria-label="Módulos do supermercado">
+          <article class="module soon"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Em breve</span></article>
+          <article class="module soon"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Em breve</span></article>
+          <article class="module soon"><h3>Estoque</h3><p>Entradas, saídas e inventário.</p><span class="tag">Em breve</span></article>
+          <article class="module soon"><h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span></article>
+          <article class="module soon"><h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span></article>
+          <article class="module soon"><h3>Relatórios</h3><p>Vendas e desempenho da partida.</p><span class="tag">Em breve</span></article>
+        </section>
+      </div>
+    </main>
+  </div>
 
   <script src="/app.js"></script>
 </body>

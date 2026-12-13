@@ -33,10 +33,12 @@ module.exports = async function handler(req, res) {
     if (!role) return json(res, 403, { error: 'Voce nao tem acesso a esta partida.' });
 
     if (supermarket.status !== 'active') {
-      const reason = supermarket.status === 'paused'
-        ? 'Esta partida esta pausada.'
-        : 'Esta partida foi encerrada.';
-      return json(res, 403, { error: reason });
+      const reasons = {
+        pending: 'Esta partida ainda nao foi iniciada.',
+        paused: 'Esta partida esta pausada.',
+        closed: 'Esta partida foi encerrada.'
+      };
+      return json(res, 403, { error: reasons[supermarket.status] || 'Esta partida nao esta ativa.' });
     }
 
     setSelectedCookie(res, req, supermarket.id);

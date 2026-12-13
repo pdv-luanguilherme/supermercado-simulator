@@ -38,12 +38,12 @@ module.exports = async function handler(req, res) {
       return json(res, 400, { error: 'Dados invalidos.' });
     }
 
-    const check = validateFields(body, { withStatus: true });
+    const check = validateFields(body);
     if (check.error) return json(res, 400, { error: check.error });
 
     const { data, error } = await db()
       .from('supermarkets')
-      .insert({ ...check.value, created_by: user.id })
+      .insert({ ...check.value, status: 'pending', created_by: user.id })
       .select(FIELDS)
       .single();
 

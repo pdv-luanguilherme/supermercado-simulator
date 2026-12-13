@@ -25,8 +25,6 @@ const formSave = document.getElementById('form-save');
 const formCancel = document.getElementById('form-cancel');
 const fName = document.getElementById('f-name');
 const fSlug = document.getElementById('f-slug');
-const fStatus = document.getElementById('f-status');
-const statusField = document.getElementById('status-field');
 const fDescription = document.getElementById('f-description');
 const fLogo = document.getElementById('f-logo');
 const fPrimary = document.getElementById('f-primary');
@@ -37,7 +35,7 @@ const memberInput = document.getElementById('member-username');
 const memberAdd = document.getElementById('member-add');
 const memberRole = document.getElementById('member-role');
 
-const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
 const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
 let user = null;
@@ -212,6 +210,9 @@ function buildCard(sm) {
     if (sm.status !== 'closed') {
       tools.append(button('Editar', 'ghost small', () => openForm(sm)));
     }
+    if (sm.status === 'pending') {
+      tools.append(button('Iniciar', 'primary small', () => changeStatus(sm, 'active')));
+    }
     if (sm.status === 'active') {
       tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
     }
@@ -219,6 +220,7 @@ function buildCard(sm) {
       tools.append(button('Reativar', 'ghost small', () => changeStatus(sm, 'active')));
     }
     if (sm.status !== 'closed') {
+      tools.append(button('Participantes', 'ghost small', () => openForm(sm)));
       tools.append(button('Encerrar', 'ghost small danger', () => closeSupermarket(sm)));
     }
     actions.append(tools);
@@ -238,6 +240,23 @@ function render() {
   hint.textContent = user.role === 'global_admin'
     ? 'Como Administrador Global você vê todas as partidas.'
     : 'Escolha uma partida ativa para entrar.';
+}
+
+// Aviso vindo da area interna quando a partida deixou de valer.
+function showNotice() {
+  const params = new URLSearchParams(location.search);
+  const notice = params.get('aviso');
+  if (!notice) return;
+
+  const texts = {
+    pending: 'Essa partida ainda não foi iniciada.',
+    paused: 'Essa partida foi pausada.',
+    closed: 'Essa partida foi encerrada.',
+    no_access: 'Você não tem mais acesso a essa partida.',
+    missing: 'Essa partida não existe mais.'
+  };
+  if (texts[notice]) showMessage(texts[notice]);
+  history.replaceState(null, '', location.pathname);
 }
 
 // Somente os dados. A sessao ja foi confirmada em start().
@@ -273,6 +292,7 @@ async function runStart() {
 
   try {
     await loadAll();
+    showNotice();
   } catch (err) {
     if (err.status === 401) return;
     showMessage(err.message || 'Sem conexao com o servidor.');
@@ -304,7 +324,9 @@ async function changeStatus(sm, status) {
   try {
     await api('/api/supermarkets/status', 'POST', { id: sm.id, status });
     await loadAll();
-    showMessage(status === 'paused' ? 'Partida pausada.' : 'Partida reativada.', true);
+    const done = { active: sm.status === 'pending' ? 'Partida iniciada.' : 'Partida reativada.',
+      paused: 'Partida pausada.', closed: 'Partida encerrada.' };
+    showMessage(done[status] || 'Situação atualizada.', true);
   } catch (err) {
     showMessage(err.message);
   }
@@ -325,8 +347,6 @@ function fillForm(sm) {
   fLogo.value = sm ? sm.logoUrl || '' : '';
   fPrimary.value = sm ? sm.primaryColor : '#12805a';
   fSecondary.value = sm ? sm.secondaryColor : '#0d6044';
-  fStatus.value = sm && sm.status === 'paused' ? 'paused' : 'active';
-  statusField.hidden = Boolean(sm);
 }
 
 function formError(text) {
@@ -381,8 +401,8 @@ async function openForm(sm) {
   formError('');
   formTitle.textContent = editing ? 'Editar supermercado' : 'Novo supermercado';
   formSubtitle.textContent = editing
-    ? 'A situacao muda pelos botoes Pausar, Reativar e Encerrar.'
-    : 'Os dados valem so para esta partida.';
+    ? 'A situação muda pelos botões Iniciar, Pausar, Reativar e Encerrar.'
+    : 'A partida nasce não iniciada. Depois de criar, adicione os participantes e inicie.';
 
   membersBox.hidden = !editing;
   if (editing) {
@@ -413,15 +433,20 @@ async function saveForm(event) {
 
   formSave.disabled = true;
   try {
-    if (editing) {
+    const wasEditing = Boolean(editing);
+    let created = null;
+    if (wasEditing) {
       await api('/api/supermarkets/save', 'POST', { id: editing.id, ...payload });
     } else {
-      await api('/api/supermarkets', 'POST', { ...payload, status: fStatus.value });
+      created = (await api('/api/supermarkets', 'POST', payload)).supermarket;
     }
 
     dialog.close();
     await loadAll();
-    showMessage(editing ? 'Supermercado atualizado.' : 'Supermercado criado.', true);
+    showMessage(wasEditing ? 'Supermercado atualizado.' : 'Supermercado criado. Adicione os participantes e inicie a partida.', true);
+
+    // Recem-criada: abre direto a lista de participantes.
+    if (created) await openForm(created);
   } catch (err) {
     formError(err.message);
   } finally {
@@ -469,12 +494,14 @@ userForm.addEventListener('submit', async (event) => {
 form.addEventListener('submit', saveForm);
 formCancel.addEventListener('click', () => dialog.close());
 
-memberAdd.addEventListener('click', async () => {
-  if (!editing) return;
+async function addMember() {
+  if (!editing || memberAdd.disabled) return;
   formError('');
+
   const username = memberInput.value.trim();
   if (!username) {
-    formError('Informe o usuario.');
+    formError('Informe o usuário.');
+    memberInput.focus();
     return;
   }
 
@@ -492,15 +519,21 @@ memberAdd.addEventListener('click', async () => {
     formError(err.message);
   } finally {
     memberAdd.disabled = false;
+    memberInput.focus();
   }
-});
+}
 
-// Enter no campo de participante adiciona; nao salva nem fecha o formulario.
-memberInput.addEventListener('keydown', (event) => {
-  if (event.key !== 'Enter') return;
-  event.preventDefault();
-  if (!memberAdd.disabled) memberAdd.click();
-});
+memberAdd.addEventListener('click', addMember);
+
+// Enter no usuário ou no papel adiciona o participante; nunca salva nem fecha o formulário.
+for (const field of [memberInput, memberRole]) {
+  field.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    addMember();
+  });
+}
 
 logout.addEventListener('click', async () => {
   logout.disabled = true;
