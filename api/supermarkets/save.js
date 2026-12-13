@@ -32,6 +32,10 @@ module.exports = async function handler(req, res) {
     const current = await loadSupermarket(body.id);
     if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
 
+    if (current.status === 'closed') {
+      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser editada.' });
+    }
+
     const check = validateFields(body);
     if (check.error) return json(res, 400, { error: check.error });
 

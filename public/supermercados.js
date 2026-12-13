@@ -35,6 +35,7 @@ const membersBox = document.getElementById('members');
 const memberList = document.getElementById('member-list');
 const memberInput = document.getElementById('member-username');
 const memberAdd = document.getElementById('member-add');
+const memberRole = document.getElementById('member-role');
 
 const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
 const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
@@ -208,7 +209,9 @@ function buildCard(sm) {
   if (user.role === 'global_admin') {
     const tools = document.createElement('div');
     tools.className = 'sm-tools';
-    tools.append(button('Editar', 'ghost small', () => openForm(sm)));
+    if (sm.status !== 'closed') {
+      tools.append(button('Editar', 'ghost small', () => openForm(sm)));
+    }
     if (sm.status === 'active') {
       tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
     }
@@ -373,6 +376,8 @@ async function loadMembers(id) {
 async function openForm(sm) {
   editing = sm || null;
   fillForm(editing);
+  memberInput.value = '';
+  memberRole.value = 'player';
   formError('');
   formTitle.textContent = editing ? 'Editar supermercado' : 'Novo supermercado';
   formSubtitle.textContent = editing
@@ -442,7 +447,8 @@ memberAdd.addEventListener('click', async () => {
     await api('/api/supermarkets/members', 'POST', {
       id: editing.id,
       action: 'add',
-      username
+      username,
+      role: memberRole.value
     });
     memberInput.value = '';
     await loadMembers(editing.id);
@@ -451,6 +457,13 @@ memberAdd.addEventListener('click', async () => {
   } finally {
     memberAdd.disabled = false;
   }
+});
+
+// Enter no campo de participante adiciona; nao salva nem fecha o formulario.
+memberInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!memberAdd.disabled) memberAdd.click();
 });
 
 logout.addEventListener('click', async () => {

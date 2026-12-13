@@ -1,0 +1,178 @@
+diff --git a/api/supermarkets/members.js b/api/supermarkets/members.js
+index bf2a29c..0e96b8c 100644
+--- a/api/supermarkets/members.js
++++ b/api/supermarkets/members.js
+@@ -1,7 +1,9 @@
+ 'use strict';
+ 
+ // GET  /api/supermarkets/members?id=UUID  -> participantes da partida
+-// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username }
++// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username, role }
++// role: 'player' (padrao) ou 'admin'. Adicionar de novo atualiza o papel.
++// Partida encerrada nao muda.
+ // Somente global_admin. Sem vinculo o usuario nao entra na partida.
+ 
+ const { db } = require('../../lib/db');
+@@ -68,6 +70,10 @@ module.exports = async function handler(req, res) {
+     const supermarket = await loadSupermarket(body.id);
+     if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+ 
++    if (supermarket.status === 'closed') {
++      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser alterada.' });
++    }
++
+     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+     if (!username) return json(res, 400, { error: 'Informe o usuario.' });
+ 
+@@ -87,11 +93,14 @@ module.exports = async function handler(req, res) {
+ 
+     if (body.action !== 'add') return json(res, 400, { error: 'Acao invalida.' });
+ 
++    const role = body.role === undefined ? 'player' : body.role;
++    if (role !== 'admin' && role !== 'player') return json(res, 400, { error: 'Papel invalido.' });
++
+     const { error } = await db()
+       .from('supermarket_members')
+       .upsert(
+-        { supermarket_id: supermarket.id, user_id: target.id, role: 'player' },
+-        { onConflict: 'supermarket_id,user_id', ignoreDuplicates: true }
++        { supermarket_id: supermarket.id, user_id: target.id, role },
++        { onConflict: 'supermarket_id,user_id' }
+       );
+ 
+     if (error) throw new Error(`adicionar participante: ${error.message}`);
+diff --git a/api/supermarkets/save.js b/api/supermarkets/save.js
+index 8dc1a48..38ecbf9 100644
+--- a/api/supermarkets/save.js
++++ b/api/supermarkets/save.js
+@@ -32,6 +32,10 @@ module.exports = async function handler(req, res) {
+     const current = await loadSupermarket(body.id);
+     if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+ 
++    if (current.status === 'closed') {
++      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser editada.' });
++    }
++
+     const check = validateFields(body);
+     if (check.error) return json(res, 400, { error: check.error });
+ 
+diff --git a/lib/supermarkets.js b/lib/supermarkets.js
+index 6457ea7..21b8fb8 100644
+--- a/lib/supermarkets.js
++++ b/lib/supermarkets.js
+@@ -78,7 +78,9 @@ function validateFields(body, options) {
+ 
+   if (opts.withStatus) {
+     const status = clean(source.status, 20) || 'active';
+-    if (!STATUSES.includes(status)) return { error: 'Situacao invalida.' };
++    if (status !== 'active' && status !== 'paused') {
++      return { error: 'Situacao invalida. Uma partida nova comeca ativa ou pausada.' };
++    }
+     value.status = status;
+     value.paused_at = status === 'paused' ? new Date().toISOString() : null;
+   }
+diff --git a/public/style.css b/public/style.css
+index 57e3c20..bb30752 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -472,10 +472,15 @@ input[type="color"] {
+   align-items: flex-start;
+ }
+ 
+-.member-add input {
++.member-add input,
++.member-add select {
+   margin-bottom: 0;
+ }
+ 
++.member-add select {
++  width: auto;
++}
++
+ /* Área da partida */
+ .partida {
+   border-top: 6px solid var(--p, var(--accent));
+diff --git a/public/supermercados.html b/public/supermercados.html
+index 7dcc025..5bbd48b 100644
+--- a/public/supermercados.html
++++ b/public/supermercados.html
+@@ -92,6 +92,10 @@
+         <div class="member-add">
+           <input id="member-username" maxlength="32" placeholder="usuario" autocomplete="off"
+                  autocapitalize="none" spellcheck="false">
++          <select id="member-role" aria-label="Papel na partida">
++            <option value="player">Jogador</option>
++            <option value="admin">Administrador</option>
++          </select>
+           <button id="member-add" class="ghost small" type="button">Adicionar</button>
+         </div>
+         <p class="meta">Sem participante aqui, o usuario nao ve esta partida.</p>
+diff --git a/public/supermercados.js b/public/supermercados.js
+index 6e8241c..cb5bb8e 100644
+--- a/public/supermercados.js
++++ b/public/supermercados.js
+@@ -35,6 +35,7 @@ const membersBox = document.getElementById('members');
+ const memberList = document.getElementById('member-list');
+ const memberInput = document.getElementById('member-username');
+ const memberAdd = document.getElementById('member-add');
++const memberRole = document.getElementById('member-role');
+ 
+ const STATUS_LABEL = { active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+ const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuario' };
+@@ -208,7 +209,9 @@ function buildCard(sm) {
+   if (user.role === 'global_admin') {
+     const tools = document.createElement('div');
+     tools.className = 'sm-tools';
+-    tools.append(button('Editar', 'ghost small', () => openForm(sm)));
++    if (sm.status !== 'closed') {
++      tools.append(button('Editar', 'ghost small', () => openForm(sm)));
++    }
+     if (sm.status === 'active') {
+       tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
+     }
+@@ -373,6 +376,8 @@ async function loadMembers(id) {
+ async function openForm(sm) {
+   editing = sm || null;
+   fillForm(editing);
++  memberInput.value = '';
++  memberRole.value = 'player';
+   formError('');
+   formTitle.textContent = editing ? 'Editar supermercado' : 'Novo supermercado';
+   formSubtitle.textContent = editing
+@@ -442,7 +447,8 @@ memberAdd.addEventListener('click', async () => {
+     await api('/api/supermarkets/members', 'POST', {
+       id: editing.id,
+       action: 'add',
+-      username
++      username,
++      role: memberRole.value
+     });
+     memberInput.value = '';
+     await loadMembers(editing.id);
+@@ -453,6 +459,13 @@ memberAdd.addEventListener('click', async () => {
+   }
+ });
+ 
++// Enter no campo de participante adiciona; nao salva nem fecha o formulario.
++memberInput.addEventListener('keydown', (event) => {
++  if (event.key !== 'Enter') return;
++  event.preventDefault();
++  if (!memberAdd.disabled) memberAdd.click();
++});
++
+ logout.addEventListener('click', async () => {
+   logout.disabled = true;
+   try {
+diff --git a/sql/003_grants.sql b/sql/003_grants.sql
+new file mode 100644
+index 0000000..391e6c8
+--- /dev/null
++++ b/sql/003_grants.sql
+@@ -0,0 +1,7 @@
++-- Permissoes das tabelas de partidas para o backend (chave secreta = service_role).
++-- Execute somente se a API responder erro de permissao (42501).
++-- Nao recria tabelas nem apaga dados. Pode rodar mais de uma vez.
++-- Motivo: o Supabase deixou de conceder acesso automatico a tabelas novas.
++grant select, insert, update, delete
++  on table public.supermarkets, public.supermarket_members
++  to service_role;

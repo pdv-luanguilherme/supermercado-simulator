@@ -1,7 +1,9 @@
 'use strict';
 
 // GET  /api/supermarkets/members?id=UUID  -> participantes da partida
-// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username }
+// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username, role }
+// role: 'player' (padrao) ou 'admin'. Adicionar de novo atualiza o papel.
+// Partida encerrada nao muda.
 // Somente global_admin. Sem vinculo o usuario nao entra na partida.
 
 const { db } = require('../../lib/db');
@@ -68,6 +70,10 @@ module.exports = async function handler(req, res) {
     const supermarket = await loadSupermarket(body.id);
     if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
 
+    if (supermarket.status === 'closed') {
+      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser alterada.' });
+    }
+
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
     if (!username) return json(res, 400, { error: 'Informe o usuario.' });
 
@@ -87,11 +93,14 @@ module.exports = async function handler(req, res) {
 
     if (body.action !== 'add') return json(res, 400, { error: 'Acao invalida.' });
 
+    const role = body.role === undefined ? 'player' : body.role;
+    if (role !== 'admin' && role !== 'player') return json(res, 400, { error: 'Papel invalido.' });
+
     const { error } = await db()
       .from('supermarket_members')
       .upsert(
-        { supermarket_id: supermarket.id, user_id: target.id, role: 'player' },
-        { onConflict: 'supermarket_id,user_id', ignoreDuplicates: true }
+        { supermarket_id: supermarket.id, user_id: target.id, role },
+        { onConflict: 'supermarket_id,user_id' }
       );
 
     if (error) throw new Error(`adicionar participante: ${error.message}`);
