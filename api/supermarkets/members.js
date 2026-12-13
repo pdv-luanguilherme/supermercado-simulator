@@ -2,7 +2,7 @@
 
 // GET  /api/supermarkets/members?id=UUID  -> participantes da partida
 // POST /api/supermarkets/members  { id, action: 'add' | 'remove', username, role }
-// role: 'player' (padrao) ou 'admin'. Adicionar de novo atualiza o papel.
+// role: 'player' (padrao) ou 'admin'. Para mudar o papel, remova e adicione.
 // Partida encerrada nao muda.
 // Somente global_admin. Sem vinculo o usuario nao entra na partida.
 
@@ -78,7 +78,11 @@ module.exports = async function handler(req, res) {
     if (!username) return json(res, 400, { error: 'Informe o usuario.' });
 
     const target = await findUser(username);
-    if (!target) return json(res, 404, { error: 'Usuario nao encontrado.' });
+    if (!target) {
+      return json(res, 404, {
+        error: `Nao existe conta com o usuario "${username.slice(0, 32)}". Use o nome digitado no login.`
+      });
+    }
 
     if (body.action === 'remove') {
       const { error } = await db()
@@ -98,10 +102,12 @@ module.exports = async function handler(req, res) {
 
     const { error } = await db()
       .from('supermarket_members')
-      .upsert(
-        { supermarket_id: supermarket.id, user_id: target.id, role },
-        { onConflict: 'supermarket_id,user_id' }
-      );
+      .insert({ supermarket_id: supermarket.id, user_id: target.id, role });
+
+    // 23505: a chave (supermarket_id, user_id) ja existe.
+    if (error && error.code === '23505') {
+      return json(res, 409, { error: `O usuario "${target.username}" ja participa desta partida.` });
+    }
 
     if (error) throw new Error(`adicionar participante: ${error.message}`);
     return json(res, 200, { ok: true });
