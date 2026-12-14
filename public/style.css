@@ -179,3 +179,19 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
   .topbar .actions .btn,.topbar .actions button{padding:6px;white-space:normal;line-height:1.2}
   .actions .icon{display:none}
 }
+
+/* ---------- Produtos e importacao ---------- */
+a.module{text-decoration:none;color:var(--tinta)}
+a.module:hover{border-color:var(--verde)}
+.filter{width:auto;margin:0;flex:0 1 220px}
+.num{text-align:right;white-space:nowrap}
+.low{color:var(--perigo);font-weight:600}
+.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:14px}
+.pager .meta{margin:0}
+.dialog input:disabled,.dialog select:disabled{background:var(--papel);color:var(--tinta)}
+.field{min-width:0}
+#preview .head-actions{margin-bottom:12px}
+#preview .table-wrap{max-height:55vh;overflow:auto}
+input[type=file]{padding:8px}
+#preview .users-table{min-width:0}
+#preview td{overflow-wrap:anywhere}

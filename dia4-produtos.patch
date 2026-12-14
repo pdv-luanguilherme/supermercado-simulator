@@ -1,0 +1,1249 @@
+diff --git a/api/products.js b/api/products.js
+new file mode 100644
+index 0000000..c6930ac
+--- /dev/null
++++ b/api/products.js
+@@ -0,0 +1,148 @@
++'use strict';
++
++// GET  /api/products?supermarketId[&id | &q&category&status&page]
++// POST /api/products  { action: create|update|set_status|preview|import, supermarketId, ... }
++// A partida vem SEMPRE do cookie, revalidada no servidor. O supermarketId
++// enviado so serve para recusar pedidos de uma aba desatualizada.
++
++const { db } = require('../lib/db');
++const { json, readJson } = require('../lib/http');
++const { getSessionUser } = require('../lib/auth');
++const { resolveCurrent, isUuid } = require('../lib/supermarkets');
++const { UNITS, FIELDS, plain, validateProduct } = require('../lib/products');
++const { buildPlan } = require('../lib/import');
++const { SheetError } = require('../lib/spreadsheet');
++
++const PAGE_SIZE = 50;
++const MAX_FILE = 3 * 1024 * 1024;
++const DUPLICATE = 'Já existe um produto com esse código de barras neste supermercado.';
++
++function fail(error, context) {
++  throw new Error(`${context}: ${error.message}`);
++}
++
++async function list(res, storeId, params) {
++  let query = db().from('products').select(FIELDS, { count: 'exact' }).eq('supermarket_id', storeId);
++  const q = plain(params.get('q') || '').trim().slice(0, 80);
++  if (q) query = query.ilike('search_text', `%${q.replace(/[\\%_]/g, '\\$&')}%`);
++  if (params.get('category')) query = query.eq('category', params.get('category'));
++  if (params.get('status') === 'active') query = query.eq('active', true);
++  if (params.get('status') === 'inactive') query = query.eq('active', false);
++
++  const page = Math.min(Math.max(parseInt(params.get('page'), 10) || 1, 1), 10000);
++  const { data, error, count } = await query.order('name').order('id')
++    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
++  if (error && error.code !== 'PGRST103') fail(error, 'listar produtos'); // PGRST103: pagina alem do fim
++
++  const categories = await db().rpc('product_categories', { p_supermarket: storeId });
++  if (categories.error) fail(categories.error, 'listar categorias');
++
++  return json(res, 200, {
++    products: data || [], total: count || 0, page, pageSize: PAGE_SIZE,
++    categories: categories.data || [], units: UNITS
++  });
++}
++
++async function save(res, storeId, userId, body) {
++  if (body.action === 'set_status') {
++    if (!isUuid(body.id) || typeof body.active !== 'boolean') return json(res, 400, { error: 'Dados inválidos.' });
++    const { data, error } = await db().from('products').update({ active: body.active })
++      .eq('id', body.id).eq('supermarket_id', storeId).select(FIELDS).maybeSingle();
++    if (error) fail(error, 'mudar status');
++    return data ? json(res, 200, { product: data }) : json(res, 404, { error: 'Produto não encontrado.' });
++  }
++
++  const creating = body.action === 'create';
++  if (!creating && !isUuid(body.id)) return json(res, 400, { error: 'Dados inválidos.' });
++  const check = validateProduct(body.product || {}, { creating });
++  if (check.error) return json(res, 400, { error: check.error });
++
++  const query = creating
++    ? db().from('products').insert({ ...check.value, supermarket_id: storeId, created_by: userId })
++    // updated_at: nao sobrescreve a edicao feita por outra pessoa.
++    : db().from('products').update(check.value).eq('id', body.id).eq('supermarket_id', storeId)
++      .eq('updated_at', String(body.updatedAt || ''));
++  const { data, error } = await query.select(FIELDS).maybeSingle();
++
++  if (error && error.code === '23505') return json(res, 409, { error: DUPLICATE });
++  if (error) fail(error, 'salvar produto');
++  if (!data) return json(res, 409, { error: 'O produto mudou desde que foi aberto. Feche e abra de novo.' });
++  return json(res, creating ? 201 : 200, { product: data });
++}
++
++async function importFile(res, storeId, userId, body) {
++  const buffer = Buffer.from(String(body.file || ''), 'base64');
++  if (!buffer.length || buffer.length > MAX_FILE) return json(res, 400, { error: 'Envie um arquivo de até 3 MB.' });
++
++  let plan;
++  try {
++    plan = await buildPlan(storeId, body.filename, buffer);
++  } catch (err) {
++    if (err instanceof SheetError) return json(res, 400, { error: err.message });
++    throw err;
++  }
++  if (body.action === 'preview') return json(res, 200, plan.preview);
++
++  const changed = 'O catálogo mudou desde a prévia. Nada foi importado. Revise a nova prévia.';
++  if (body.token !== plan.preview.token) return json(res, 409, { error: changed });
++
++  const { data, error } = await db().rpc('import_products', {
++    p_supermarket: storeId, p_user: userId, p_new: plan.inserts, p_updates: plan.updates
++  });
++  if (error) {
++    if (error.code === '23505' || /CATALOGO_MUDOU/.test(error.message)) return json(res, 409, { error: changed });
++    fail(error, 'importar');
++  }
++  return json(res, 200, {
++    imported: data.imported, updated: data.updated,
++    rejected: plan.preview.summary.error, unchanged: plan.preview.summary.unchanged
++  });
++}
++
++module.exports = async function handler(req, res) {
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Método não permitido.' });
++  }
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Não autenticado.' });
++
++    const current = await resolveCurrent(req, user); // confere vinculo e partida ativa
++    if (!current.supermarket) {
++      return json(res, 403, { error: 'Escolha um supermercado ativo ao qual você tenha acesso.', reason: current.reason });
++    }
++    const storeId = current.supermarket.id;
++
++    let body = {};
++    if (req.method === 'POST') {
++      try {
++        body = await readJson(req, 4.3 * 1024 * 1024);
++      } catch (err) {
++        return json(res, 400, { error: 'Dados inválidos ou arquivo grande demais.' });
++      }
++    }
++    const params = new URL(req.url, 'http://local').searchParams;
++    const asked = req.method === 'GET' ? params.get('supermarketId') : body.supermarketId;
++    if (asked !== storeId) {
++      return json(res, 409, { error: 'O supermercado selecionado mudou em outra aba. Atualize a página.' });
++    }
++
++    if (req.method === 'GET') {
++      if (!params.get('id')) return await list(res, storeId, params);
++      if (!isUuid(params.get('id'))) return json(res, 404, { error: 'Produto não encontrado.' });
++      const { data, error } = await db().from('products').select(FIELDS)
++        .eq('id', params.get('id')).eq('supermarket_id', storeId).maybeSingle();
++      if (error) fail(error, 'ler produto');
++      return data ? json(res, 200, { product: data }) : json(res, 404, { error: 'Produto não encontrado.' });
++    }
++
++    if (['create', 'update', 'set_status'].includes(body.action)) return await save(res, storeId, user.id, body);
++    if (['preview', 'import'].includes(body.action)) return await importFile(res, storeId, user.id, body);
++    return json(res, 400, { error: 'Ação desconhecida.' });
++  } catch (err) {
++    console.error('[products]', err.message);
++    return json(res, 500, { error: 'Falha interna. Nada foi alterado. Confira se o sql/005 foi executado.' });
++  }
++};
+diff --git a/lib/http.js b/lib/http.js
+index 9f7e95a..f8effbd 100644
+--- a/lib/http.js
++++ b/lib/http.js
+@@ -27,7 +27,7 @@ function parseBody(raw) {
+   }
+ }
+ 
+-async function readJson(req) {
++async function readJson(req, maxBytes = 10_000) {
+   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+     return req.body;
+   }
+@@ -41,7 +41,7 @@ async function readJson(req) {
+ 
+     req.on('data', (chunk) => {
+       size += chunk.length;
+-      if (size > 10_000) {
++      if (size > maxBytes) {
+         req.destroy();
+         reject(new Error('Corpo grande demais.'));
+         return;
+diff --git a/lib/import.js b/lib/import.js
+new file mode 100644
+index 0000000..c698290
+--- /dev/null
++++ b/lib/import.js
+@@ -0,0 +1,113 @@
++'use strict';
++
++// Monta o plano da importacao. A mesma funcao serve a previa e a confirmacao.
++
++const crypto = require('crypto');
++const { db } = require('./db');
++const { LABELS, FIELDS, plain, parseField } = require('./products');
++const { readSheet, SheetError } = require('./spreadsheet');
++
++const HEADERS = {
++  barcode: ['codigodebarras', 'codigobarras', 'codbarras', 'ean', 'gtin', 'barcode'],
++  name: ['nomedoproduto', 'nome', 'produto', 'descricao'],
++  sale_price: ['precodevenda', 'precovenda', 'venda'],
++  internal_code: ['codigointerno', 'codinterno', 'sku'],
++  category: ['categoria'],
++  brand: ['marca'],
++  cost_price: ['precodecusto', 'precocusto', 'custo'],
++  stock_qty: ['quantidadeinicial', 'quantidade', 'estoqueinicial', 'estoque'],
++  min_stock: ['estoqueminimo', 'minimo'],
++  unit: ['unidade', 'unidadedemedida', 'un'],
++  expires_on: ['validade', 'datadevalidade', 'vencimento']
++};
++
++function mapColumns(cells) {
++  const columns = {};
++  const ignored = [];
++  Array.from(cells, (c) => c ?? '').forEach((title, index) => {
++    const key = plain(title).replace(/[^a-z0-9]/g, '');
++    const field = Object.keys(HEADERS).find((f) => HEADERS[f].includes(key));
++    if (!field) { if (key) ignored.push(String(title)); return; }
++    if (field in columns) throw new SheetError(`Coluna repetida: ${LABELS[field]}.`);
++    columns[field] = index;
++  });
++  const missing = ['barcode', 'name', 'sale_price'].filter((f) => !(f in columns));
++  if (missing.length) throw new SheetError(`Faltam colunas obrigatórias: ${missing.map((f) => LABELS[f]).join(', ')}.`);
++  return { columns, ignored };
++}
++
++async function findExisting(supermarketId, barcodes) {
++  const found = new Map();
++  for (let i = 0; i < barcodes.length; i += 200) {
++    const { data, error } = await db().from('products').select(FIELDS)
++      .eq('supermarket_id', supermarketId).in('barcode', barcodes.slice(i, i + 200));
++    if (error) throw new Error(`consultar produtos: ${error.message}`);
++    for (const row of data) found.set(row.barcode, row);
++  }
++  return found;
++}
++
++async function buildPlan(supermarketId, filename, buffer) {
++  const sheet = readSheet(filename, buffer);
++  const { columns, ignored } = mapColumns(sheet.rows[0].cells);
++
++  const rows = sheet.rows.slice(1).map(({ line, cells }) => {
++    const values = {};
++    const errors = [];
++    let barcodeText = '';
++    for (const [field, index] of Object.entries(columns)) {
++      const raw = cells[index];
++      if (raw === undefined || String(raw).trim() === '') {
++        if (['barcode', 'name', 'sale_price'].includes(field)) errors.push(`${LABELS[field]} vazio`);
++        continue;
++      }
++      if (field === 'barcode') barcodeText = String(raw).trim();
++      const out = parseField(field, raw, sheet.date1904);
++      if (out.error) errors.push(`${LABELS[field]}: ${out.error}`);
++      else values[field] = out.value;
++    }
++    return { line, values, errors, barcode: values.barcode || barcodeText, name: values.name || String(cells[columns.name] ?? '') };
++  });
++
++  const count = new Map();
++  for (const r of rows) if (r.values.barcode) count.set(r.values.barcode, (count.get(r.values.barcode) || 0) + 1);
++  for (const r of rows) if (count.get(r.values.barcode) > 1) r.errors.push('Código de barras repetido no arquivo');
++
++  const existing = await findExisting(supermarketId, [...count.keys()]);
++  const inserts = [];
++  const updates = [];
++
++  const report = rows.map((r) => {
++    const out = { line: r.line, barcode: r.barcode, name: r.name, errors: r.errors, warnings: [], changes: [] };
++    if (r.errors.length) return { ...out, kind: 'error' };
++
++    const old = existing.get(r.values.barcode);
++    if (!old) { inserts.push(r.values); return { ...out, kind: 'new' }; }
++
++    const patch = {};
++    for (const [field, value] of Object.entries(r.values)) {
++      if (field === 'barcode') continue;
++      const before = field in { cost_price: 1, sale_price: 1, stock_qty: 1, min_stock: 1 } && old[field] !== null
++        ? Number(old[field]) : old[field];
++      if (before === value) continue;
++      if (field === 'stock_qty') {
++        out.warnings.push(`Estoque NÃO será alterado: atual ${before}, no arquivo ${value}`);
++        continue;
++      }
++      patch[field] = value;
++      out.changes.push({ label: LABELS[field], from: before, to: value });
++    }
++    if (old.active === false) out.warnings.push('Produto inativo: continuará inativo');
++    if (!out.changes.length) return { ...out, kind: 'unchanged' };
++    updates.push({ id: old.id, updated_at: old.updated_at, ...patch });
++    return { ...out, kind: 'update' };
++  });
++
++  const summary = { new: 0, update: 0, unchanged: 0, error: 0 };
++  for (const r of report) summary[r.kind] += 1;
++  const token = crypto.createHash('sha256').update(JSON.stringify([supermarketId, inserts, updates])).digest('hex');
++
++  return { inserts, updates, preview: { token, summary, ignored, rows: report } };
++}
++
++module.exports = { buildPlan };
+diff --git a/lib/products.js b/lib/products.js
+new file mode 100644
+index 0000000..f82840f
+--- /dev/null
++++ b/lib/products.js
+@@ -0,0 +1,100 @@
++'use strict';
++
++// Regras de produto, usadas pelo formulario e pela importacao.
++
++const UNITS = ['UN', 'KG', 'G', 'L', 'ML', 'CX', 'PCT', 'FD', 'DZ', 'M'];
++const UNIT_ALIASES = { UND: 'UN', UNID: 'UN', UNIDADE: 'UN', KILO: 'KG', QUILO: 'KG', LT: 'L', LITRO: 'L',
++  CAIXA: 'CX', PACOTE: 'PCT', PC: 'PCT', FARDO: 'FD', DUZIA: 'DZ', METRO: 'M' };
++
++const LABELS = {
++  barcode: 'Código de barras', name: 'Nome', internal_code: 'Código interno', category: 'Categoria',
++  brand: 'Marca', cost_price: 'Preço de custo', sale_price: 'Preço de venda',
++  stock_qty: 'Quantidade', min_stock: 'Estoque mínimo', unit: 'Unidade', expires_on: 'Validade'
++};
++const TEXT_MAX = { internal_code: 40, category: 60, brand: 60 };
++const DECIMALS = { cost_price: 2, sale_price: 2, stock_qty: 3, min_stock: 3 };
++const FIELDS = 'id, barcode, name, internal_code, category, brand, cost_price, sale_price, ' +
++  'stock_qty, min_stock, unit, expires_on, active, updated_at';
++
++const plain = (value) => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
++
++// Aceita 1234.5, "1.234,56", "R$ 12,50" e "12.50". "1.234" em texto e ambiguo.
++function parseNumber(raw) {
++  if (typeof raw === 'number') return Number.isFinite(raw) ? { value: raw } : { error: 'número inválido' };
++  let text = String(raw).replace(/R\$|\s/g, '');
++  if (text.includes(',')) {
++    if (!/^(\d+|\d{1,3}(\.\d{3})+),\d*$/.test(text)) return { error: 'número inválido' };
++    text = text.replace(/\./g, '').replace(',', '.');
++  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(text)) {
++    return { error: 'número ambíguo: escreva com vírgula (1.234,00 ou 1,234)' };
++  }
++  return /^-?\d+(\.\d*)?$/.test(text) ? { value: Number(text) } : { error: 'número inválido' };
++}
++
++// Devolve "aaaa-mm-dd". Numero = data serial do Excel.
++function parseDate(raw, date1904) {
++  if (typeof raw === 'number') {
++    if (raw < 1 || raw > 100000) return { error: 'data inválida' };
++    const base = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
++    return { value: new Date(base + Math.floor(raw) * 86400000).toISOString().slice(0, 10) };
++  }
++  const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
++  const iso = br ? `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}` : raw;
++  const date = new Date(`${iso}T00:00:00Z`);
++  const valid = /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(date.getTime()) &&
++    date.toISOString().slice(0, 10) === iso;
++  return valid ? { value: iso } : { error: 'data inválida (use dd/mm/aaaa)' };
++}
++
++// Valida um campo preenchido. Devolve { value } ou { error }.
++function parseField(field, raw, date1904) {
++  if (field in DECIMALS) {
++    const out = parseNumber(raw);
++    if (out.error) return out;
++    if (out.value < 0 || out.value >= 1e9) return { error: 'valor fora do limite' };
++    const scale = 10 ** DECIMALS[field];
++    if (Math.abs(out.value * scale - Math.round(out.value * scale)) > 1e-4) {
++      return { error: `use no máximo ${DECIMALS[field]} casas decimais` };
++    }
++    return { value: Math.round(out.value * scale) / scale };
++  }
++  if (field === 'expires_on') return parseDate(raw, date1904);
++
++  if (field === 'barcode') {
++    if (typeof raw === 'number' && !Number.isSafeInteger(raw)) return { error: 'código inválido' };
++    const code = String(raw).trim();
++    if (/^\d+([.,]\d+)?e\+?\d+$/i.test(code)) return { error: 'código em notação científica: formate a coluna como Texto' };
++    return /^[0-9A-Za-z-]{3,32}$/.test(code) ? { value: code } : { error: 'use de 3 a 32 letras, números ou hífen' };
++  }
++
++  const text = String(raw).trim().replace(/\s+/g, ' ');
++  if (field === 'name') {
++    return text.length >= 2 && text.length <= 120 ? { value: text } : { error: 'use de 2 a 120 caracteres' };
++  }
++  if (field === 'unit') {
++    const key = plain(text).toUpperCase();
++    const unit = UNIT_ALIASES[key] || key;
++    return UNITS.includes(unit) ? { value: unit } : { error: `unidade desconhecida (use ${UNITS.join(', ')})` };
++  }
++  return text.length <= TEXT_MAX[field] ? { value: text } : { error: `máximo de ${TEXT_MAX[field]} caracteres` };
++}
++
++// Formulario: todos os campos. Vazio limpa os opcionais.
++function validateProduct(body, { creating }) {
++  const value = {};
++  for (const field of Object.keys(LABELS)) {
++    if (field === 'stock_qty' && !creating) continue; // estoque so muda por movimentacao
++    const raw = body[field];
++    if (raw === undefined || raw === null || String(raw).trim() === '') {
++      if (['barcode', 'name', 'sale_price'].includes(field)) return { error: `Informe: ${LABELS[field]}.` };
++      value[field] = field === 'unit' ? 'UN' : ['stock_qty', 'min_stock'].includes(field) ? 0 : null;
++      continue;
++    }
++    const out = parseField(field, raw);
++    if (out.error) return { error: `${LABELS[field]}: ${out.error}.` };
++    value[field] = out.value;
++  }
++  return { value };
++}
++
++module.exports = { UNITS, LABELS, FIELDS, plain, parseField, validateProduct };
+diff --git a/lib/spreadsheet.js b/lib/spreadsheet.js
+new file mode 100644
+index 0000000..ec3e517
+--- /dev/null
++++ b/lib/spreadsheet.js
+@@ -0,0 +1,144 @@
++'use strict';
++
++// Leitura de .xlsx (primeira aba) e .csv, sem dependencias externas.
++
++const zlib = require('zlib');
++
++const MAX_ROWS = 5000;
++const MAX_XML = 25 * 1024 * 1024;
++
++class SheetError extends Error {}
++
++function unzip(buf) {
++  let end = buf.length - 22;
++  while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end -= 1;
++  if (end < 0) throw new SheetError('O arquivo não é um .xlsx válido.');
++
++  const entries = new Map();
++  let pos = buf.readUInt32LE(end + 16);
++  for (let i = buf.readUInt16LE(end + 10); i > 0; i -= 1) {
++    const method = buf.readUInt16LE(pos + 10);
++    const size = buf.readUInt32LE(pos + 20);
++    const nameLength = buf.readUInt16LE(pos + 28);
++    const local = buf.readUInt32LE(pos + 42);
++    const name = buf.toString('utf8', pos + 46, pos + 46 + nameLength);
++    entries.set(name, { method, size, local });
++    pos += 46 + nameLength + buf.readUInt16LE(pos + 30) + buf.readUInt16LE(pos + 32);
++  }
++
++  let total = 0;
++  return (name) => {
++    const entry = entries.get(name);
++    if (!entry) return '';
++    const start = entry.local + 30 + buf.readUInt16LE(entry.local + 26) + buf.readUInt16LE(entry.local + 28);
++    const data = buf.subarray(start, start + entry.size);
++    const out = entry.method === 0 ? data : zlib.inflateRawSync(data, { maxOutputLength: MAX_XML });
++    total += out.length;
++    if (total > MAX_XML) throw new SheetError('Planilha grande demais.');
++    return out.toString('utf8');
++  };
++}
++
++const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
++const decode = (text) => text.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, e) => {
++  if (e[0] !== '#') return ENTITIES[e] || all;
++  return String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
++});
++
++// Conteudo de cada <tag>, com ou sem prefixo de namespace.
++function elements(xml, tag) {
++  const re = new RegExp(`<(?:\\w+:)?${tag}(?=[\\s/>])([^>]*?)(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${tag}>)`, 'g');
++  return [...xml.matchAll(re)].map((m) => ({ attrs: m[1], body: m[2] || '' }));
++}
++const attr = (attrs, name) => (new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs) || [])[1];
++const textOf = (xml) => elements(xml.replace(/<(?:\w+:)?rPh[\s\S]*?<\/(?:\w+:)?rPh>/g, ''), 't')
++  .map((t) => decode(t.body)).join('');
++
++function readXlsx(buf) {
++  const file = unzip(buf);
++  const workbook = file('xl/workbook.xml');
++  const sheet = elements(workbook, 'sheet')[0];
++  if (!sheet) throw new SheetError('Nenhuma aba encontrada na planilha.');
++
++  const relId = attr(sheet.attrs, 'r:id');
++  const rel = elements(file('xl/_rels/workbook.xml.rels'), 'Relationship').find((r) => attr(r.attrs, 'Id') === relId);
++  const target = rel ? attr(rel.attrs, 'Target') : 'worksheets/sheet1.xml';
++  const xml = file(target.startsWith('/') ? target.slice(1) : `xl/${target}`);
++  const shared = elements(file('xl/sharedStrings.xml'), 'si').map((si) => textOf(si.body));
++
++  const rows = [];
++  let line = 0;
++  for (const row of elements(xml, 'row')) {
++    line = Number(attr(row.attrs, 'r')) || line + 1;
++    const cells = [];
++    let column = 0;
++    for (const cell of elements(row.body, 'c')) {
++      const ref = /^[A-Z]+/.exec(attr(cell.attrs, 'r') || '');
++      if (ref) column = [...ref[0]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
++      const type = attr(cell.attrs, 't');
++      const raw = (elements(cell.body, 'v')[0] || {}).body;
++      let value = '';
++      if (type === 'inlineStr') value = textOf(cell.body);
++      else if (raw !== undefined && type === 's') value = shared[Number(raw)] || '';
++      else if (raw !== undefined && (type === 'str' || type === 'e' || type === 'b')) value = decode(raw);
++      else if (raw !== undefined) value = Number(raw);
++      if (column < 100) cells[column] = value;
++      column += 1;
++    }
++    rows.push({ line, cells });
++  }
++  return { rows, date1904: /date1904="(1|true)"/.test(workbook) };
++}
++
++function readCsv(buf) {
++  let text;
++  try {
++    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
++  } catch (err) {
++    text = new TextDecoder('windows-1252').decode(buf); // CSV salvo pelo Excel
++  }
++  text = text.replace(/^\uFEFF/, '');
++  const header = text.split(/\r?\n/, 1)[0];
++  const sep = [';', '\t', ','].find((s) => header.includes(s)) || ';';
++
++  const rows = [];
++  let cells = [];
++  let value = '';
++  let quoted = false;
++  let line = 1;
++  let start = 1;
++  for (let i = 0; i <= text.length; i += 1) {
++    const ch = text[i];
++    if (quoted && ch !== undefined) {
++      if (ch === '"' && text[i + 1] === '"') { value += '"'; i += 1; }
++      else if (ch === '"') quoted = false;
++      else { value += ch; if (ch === '\n') line += 1; }
++    } else if (ch === '"' && value === '') quoted = true;
++    else if (ch === sep) { cells.push(value); value = ''; }
++    else if (ch === '\n' || ch === undefined) {
++      cells.push(value.replace(/\r$/, ''));
++      rows.push({ line: start, cells });
++      cells = []; value = ''; line += 1; start = line;
++    } else value += ch;
++  }
++  if (quoted) throw new SheetError('CSV inválido: há aspas sem fechamento.');
++  return { rows, date1904: false };
++}
++
++function readSheet(filename, buf) {
++  const ext = String(filename).toLowerCase().split('.').pop();
++  if (ext !== 'xlsx' && ext !== 'csv') throw new SheetError('Envie um arquivo .xlsx ou .csv.');
++  let out;
++  try {
++    out = ext === 'xlsx' ? readXlsx(buf) : readCsv(buf);
++  } catch (err) {
++    if (err instanceof SheetError) throw err;
++    throw new SheetError('Não foi possível ler o arquivo. Ele pode estar corrompido.');
++  }
++  out.rows = out.rows.filter((r) => r.cells.some((c) => c !== undefined && String(c).trim() !== ''));
++  if (out.rows.length < 2) throw new SheetError('O arquivo não tem linhas de produtos.');
++  if (out.rows.length - 1 > MAX_ROWS) throw new SheetError(`Limite de ${MAX_ROWS} produtos por arquivo. Divida a planilha.`);
++  return out;
++}
++
++module.exports = { readSheet, SheetError };
+diff --git a/package.json b/package.json
+index 4b46ee4..21758c8 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/app.html b/public/app.html
+index 3fbb71e..83a6807 100644
+--- a/public/app.html
++++ b/public/app.html
+@@ -52,7 +52,7 @@
+         <h2 class="section-title">Módulos</h2>
+         <section class="modules" aria-label="Módulos do supermercado">
+           <article class="module soon"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Em breve</span></article>
+-          <article class="module soon"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Em breve</span></article>
++          <a class="module" href="/produtos.html"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span></a>
+           <article class="module soon"><h3>Estoque</h3><p>Entradas, saídas e inventário.</p><span class="tag">Em breve</span></article>
+           <article class="module soon"><h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span></article>
+           <article class="module soon"><h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span></article>
+diff --git a/public/common.js b/public/common.js
+new file mode 100644
+index 0000000..c3f1353
+--- /dev/null
++++ b/public/common.js
+@@ -0,0 +1,55 @@
++'use strict';
++
++// Apoio das telas de produtos: sessao, partida atual e chamadas a API.
++
++const $ = (id) => document.getElementById(id);
++
++function showMessage(text, ok, box = $('message')) {
++  box.textContent = text || '';
++  box.classList.toggle('ok', Boolean(ok));
++  box.hidden = !text;
++}
++
++function leave(url) {
++  Shell.drop(location.pathname);
++  location.replace(url);
++}
++
++async function api(url, body) {
++  let res;
++  try {
++    res = await fetch(url, body === undefined ? { cache: 'no-store' }
++      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
++  } catch (err) {
++    throw new Error('Sem conexão com o servidor.');
++  }
++  const data = await res.json().catch(() => ({}));
++  if (res.status === 401) {
++    Shell.reset();
++    location.replace(`/?motivo=${encodeURIComponent(data.reason || 'expired')}`);
++  } else if (res.status === 403 && data.reason) {
++    leave(`/supermercados.html?aviso=${encodeURIComponent(data.reason)}`);
++  }
++  if (!res.ok) throw new Error(data.error || 'Falha na operação.');
++  return data;
++}
++
++// Confere a sessao e a partida, depois mostra a tela.
++async function openStorePage(load) {
++  $('loading').hidden = false;
++  $('retry').hidden = true;
++  showMessage('');
++  try {
++    const { user } = await api('/api/auth/me');
++    Shell.setUser(user);
++    const { supermarket, reason } = await api('/api/supermarkets/current');
++    if (!supermarket) return leave(`/supermercados.html?aviso=${encodeURIComponent(reason || 'none')}`);
++    Shell.setSupermarket(supermarket);
++    await load(supermarket);
++    $('content').hidden = false;
++  } catch (err) {
++    showMessage(err.message);
++    $('retry').hidden = false;
++  }
++  $('loading').hidden = true;
++}
+diff --git a/public/importar.html b/public/importar.html
+new file mode 100644
+index 0000000..7a6b6e8
+--- /dev/null
++++ b/public/importar.html
+@@ -0,0 +1,43 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <title>Importar planilha - Supermercado Simulator</title>
++  <link rel="stylesheet" href="/style.css">
++</head>
++<body class="shell">
++  <main class="page">
++    <p id="loading" class="meta" role="status">Carregando...</p>
++    <p id="message" class="message" role="alert" hidden></p>
++    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <div id="content" hidden>
++      <div class="page-head">
++        <div><h1>Importar planilha</h1><p class="meta">Arquivo .xlsx (primeira aba) ou .csv, com até 5.000 produtos e 3 MB.</p></div>
++        <div class="head-actions"><a class="btn" id="template" download="modelo-produtos.csv">Baixar modelo CSV</a></div>
++      </div>
++      <p class="meta">Obrigatórias: Código de barras, Nome do produto e Preço de venda. No Excel, formate os códigos como Texto para não perder zeros à esquerda.</p>
++      <label for="file">Arquivo</label>
++      <input id="file" type="file" accept=".xlsx,.csv">
++      <section id="preview" hidden>
++        <h2>Prévia: nada foi gravado ainda</h2>
++        <p class="meta" id="ignored"></p>
++        <div class="head-actions" id="tabs"></div>
++        <div class="table-wrap"><table class="users-table"><thead><tr><th>Linha</th><th>Código de barras</th><th>Nome</th><th>Detalhes</th></tr></thead><tbody id="rows"></tbody></table></div>
++        <div class="dialog-actions"><button id="discard" class="ghost" type="button">Descartar</button><button id="confirm" type="button">Confirmar importação</button></div>
++      </section>
++      <section id="report" class="panel" hidden>
++        <h2>Relatório da importação</h2>
++        <p id="report-text"></p>
++        <a class="btn" id="errors" download="rejeitados.csv">Baixar linhas rejeitadas</a>
++        <a class="btn" href="/produtos.html">Ver produtos</a>
++      </section>
++    </div>
++  </main>
++
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/importar.js"></script>
++</body>
++</html>
+diff --git a/public/importar.js b/public/importar.js
+new file mode 100644
+index 0000000..8259405
+--- /dev/null
++++ b/public/importar.js
+@@ -0,0 +1,118 @@
++'use strict';
++
++const KINDS = { new: 'Novos', update: 'Atualizações', error: 'Erros', unchanged: 'Sem alteração' };
++
++let store = null;
++let upload = null; // { filename, file }
++let preview = null;
++let busy = false;
++
++// CSV para o Excel em portugues; neutraliza celulas que virariam formula.
++function csvUrl(rows) {
++  const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
++  return `data:text/csv;charset=utf-8,${encodeURIComponent('\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\r\n'))}`;
++}
++
++function clearPreview() {
++  upload = null;
++  preview = null;
++  $('preview').hidden = true;
++  $('file').value = '';
++}
++
++const show = (v) => (v === null || v === '' ? 'vazio' : v);
++
++function renderRows(kind) {
++  for (const b of $('tabs').children) b.className = b.dataset.kind === kind ? 'small' : 'ghost small';
++  $('rows').replaceChildren(...preview.rows.filter((r) => r.kind === kind).map((r) => {
++    const tr = document.createElement('tr');
++    const details = [...r.errors, ...r.changes.map((c) => `${c.label}: ${show(c.from)} → ${show(c.to)}`), ...r.warnings];
++    for (const text of [r.line, r.barcode, r.name, details.join(' | ') || '-']) {
++      const td = document.createElement('td');
++      td.textContent = text;
++      tr.append(td);
++    }
++    return tr;
++  }));
++}
++
++async function send(action, extra) {
++  return api('/api/products', { action, supermarketId: store.id, ...upload, ...extra });
++}
++
++async function makePreview() {
++  preview = await send('preview');
++  $('tabs').replaceChildren(...Object.entries(KINDS).map(([kind, label]) => {
++    const button = document.createElement('button');
++    button.type = 'button';
++    button.dataset.kind = kind;
++    const kept = kind === 'unchanged' ? preview.rows.filter((r) => r.kind === kind && r.warnings.length).length : 0;
++    button.textContent = `${label} (${preview.summary[kind]})${kept ? ` - ${kept} com aviso` : ''}`;
++    button.addEventListener('click', () => renderRows(kind));
++    return button;
++  }));
++  $('ignored').textContent = preview.ignored.length ? `Colunas ignoradas: ${preview.ignored.join(', ')}` : '';
++  renderRows(['error', 'update', 'new'].find((k) => preview.summary[k]) || 'unchanged');
++  $('confirm').disabled = !(preview.summary.new + preview.summary.update);
++  $('preview').hidden = false;
++}
++
++async function run(task) {
++  if (busy) return;
++  busy = true;
++  for (const id of ['file', 'confirm', 'discard']) $(id).disabled = true;
++  try {
++    await task();
++  } catch (err) {
++    showMessage(err.message);
++  }
++  busy = false;
++  $('file').disabled = false;
++  $('discard').disabled = false;
++  $('confirm').disabled = !preview || !(preview.summary.new + preview.summary.update);
++}
++
++$('file').addEventListener('change', () => run(async () => {
++  const file = $('file').files[0];
++  if (!file) return;
++  showMessage('');
++  $('report').hidden = true;
++  $('preview').hidden = true;
++  preview = null;
++  if (file.size > 3 * 1024 * 1024) throw new Error('O arquivo passa de 3 MB.');
++  const dataUrl = await new Promise((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onload = () => resolve(reader.result);
++    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
++    reader.readAsDataURL(file);
++  });
++  upload = { filename: file.name, file: dataUrl.split(',')[1] };
++  await makePreview();
++}));
++
++$('confirm').addEventListener('click', () => run(async () => {
++  const { summary, token, rows } = preview;
++  if (!window.confirm(`Importar em "${store.name}": ${summary.new} novo(s), ${summary.update} atualização(ões). ${summary.error} linha(s) com erro ficarão de fora. Continuar?`)) return;
++  showMessage('');
++  let result;
++  try {
++    result = await send('import', { token });
++  } catch (err) {
++    await makePreview().catch(() => clearPreview());
++    throw err;
++  }
++  $('report-text').textContent = `Importados: ${result.imported}. Atualizados: ${result.updated}. Rejeitados: ${result.rejected}. Sem alteração: ${result.unchanged}.`;
++  $('errors').hidden = !result.rejected;
++  $('errors').href = csvUrl([['Linha', 'Código de barras', 'Nome', 'Motivo'],
++    ...rows.filter((r) => r.kind === 'error').map((r) => [r.line, r.barcode, r.name, r.errors.join(' | ')])]);
++  clearPreview();
++  $('report').hidden = false;
++  showMessage('Importação concluída.', true);
++}));
++
++$('discard').addEventListener('click', clearPreview);
++$('template').href = csvUrl([['Código de barras', 'Nome do produto', 'Preço de venda', 'Código interno', 'Categoria', 'Marca', 'Preço de custo', 'Quantidade inicial', 'Estoque mínimo', 'Unidade', 'Validade']]);
++
++const start = () => openStorePage(async (sm) => { store = sm; });
++$('retry').addEventListener('click', start);
++start();
+diff --git a/public/produtos.html b/public/produtos.html
+new file mode 100644
+index 0000000..29c905f
+--- /dev/null
++++ b/public/produtos.html
+@@ -0,0 +1,56 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <title>Produtos - Supermercado Simulator</title>
++  <link rel="stylesheet" href="/style.css">
++</head>
++<body class="shell">
++  <main class="page">
++    <p id="loading" class="meta" role="status">Carregando...</p>
++    <p id="message" class="message" role="alert" hidden></p>
++    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <div id="content" hidden>
++      <div class="page-head">
++        <div><h1>Produtos</h1><p class="meta">Catálogo exclusivo deste supermercado.</p></div>
++        <div class="head-actions">
++          <a class="btn" href="/importar.html">Importar planilha</a>
++          <button id="new" type="button">Novo produto</button>
++        </div>
++      </div>
++      <div class="toolbar">
++        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome, código de barras ou código interno"></div>
++        <select id="category" class="filter" aria-label="Categoria"></select>
++        <select id="status" class="filter" aria-label="Status"><option value="">Todos os status</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select>
++      </div>
++      <div class="table-wrap"><table class="users-table products-table">
++        <thead><tr><th>Produto</th><th>Código de barras</th><th class="num">Preço de venda</th><th class="num">Estoque</th><th>Status</th><th>Ações</th></tr></thead>
++        <tbody id="rows"></tbody>
++      </table></div>
++      <p id="empty" class="empty" hidden></p>
++      <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
++    </div>
++  </main>
++  <dialog id="dialog" class="dialog">
++    <form id="form" novalidate>
++      <h2 id="title">Produto</h2>
++      <p class="subtitle" id="subtitle"></p>
++      <div class="row"><div class="field"><label for="f-barcode">Código de barras *</label><input id="f-barcode" autocomplete="off" maxlength="32"></div><div class="field"><label for="f-internal_code">Código interno</label><input id="f-internal_code" autocomplete="off" maxlength="40"></div></div><div class="row"><div class="field"><label for="f-name">Nome do produto *</label><input id="f-name" autocomplete="off" maxlength="120"></div></div><div class="row"><div class="field"><label for="f-category">Categoria</label><input id="f-category" autocomplete="off" maxlength="60" list="category-list"></div><div class="field"><label for="f-brand">Marca</label><input id="f-brand" autocomplete="off" maxlength="60"></div></div><div class="row"><div class="field"><label for="f-cost_price">Preço de custo (R$)</label><input id="f-cost_price" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-sale_price">Preço de venda (R$) *</label><input id="f-sale_price" autocomplete="off" inputmode="decimal"></div></div><div class="row"><div class="field"><label for="f-stock_qty">Quantidade inicial</label><input id="f-stock_qty" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-min_stock">Estoque mínimo</label><input id="f-min_stock" autocomplete="off" inputmode="decimal"></div></div>
++      <div class="row"><div class="field"><label for="f-unit">Unidade</label><select id="f-unit"></select></div><div class="field"><label for="f-expires_on">Validade</label><input id="f-expires_on" autocomplete="off" type="date"></div></div>
++      <datalist id="category-list"></datalist>
++      <p id="form-message" class="message" role="alert" hidden></p>
++      <div class="dialog-actions">
++        <button id="toggle" class="ghost danger" type="button">Inativar</button>
++        <button id="cancel" class="ghost" type="button" data-dismiss>Fechar</button>
++        <button id="edit" type="button">Editar</button>
++        <button id="save" type="submit">Salvar</button>
++      </div>
++    </form>
++  </dialog>
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/produtos.js"></script>
++</body>
++</html>
+diff --git a/public/produtos.js b/public/produtos.js
+new file mode 100644
+index 0000000..58a912d
+--- /dev/null
++++ b/public/produtos.js
+@@ -0,0 +1,152 @@
++'use strict';
++
++const FIELDS = ['barcode', 'internal_code', 'name', 'category', 'brand', 'cost_price', 'sale_price', 'stock_qty', 'min_stock', 'unit', 'expires_on'];
++const NUMBERS = ['cost_price', 'sale_price', 'stock_qty', 'min_stock'];
++const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++const amount = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3, useGrouping: false });
++
++let store = null;
++let page = 1;
++let request = 0;
++let product = null;
++let saving = false;
++let timer = null;
++
++function element(tag, text, className) {
++  const el = document.createElement(tag);
++  if (text !== undefined) el.textContent = text;
++  if (className) el.className = className;
++  return el;
++}
++
++function options(select, values, first) {
++  const chosen = select.value;
++  select.replaceChildren(...(first ? [new Option(first, '')] : []), ...values.map((v) => new Option(v, v)));
++  select.value = chosen;
++}
++
++async function load() {
++  const current = ++request;
++  const params = new URLSearchParams({ supermarketId: store.id, q: $('q').value, category: $('category').value, status: $('status').value, page });
++  const data = await api(`/api/products?${params}`);
++  if (current !== request) return;
++
++  const last = Math.max(1, Math.ceil(data.total / data.pageSize));
++  if (page > last) { page = last; return load(); }
++
++  options($('category'), data.categories, 'Todas as categorias');
++  $('category-list').replaceChildren(...data.categories.map((c) => new Option(c)));
++  if (!$('f-unit').options.length) options($('f-unit'), data.units);
++
++  $('rows').replaceChildren(...data.products.map((p) => {
++    const tr = element('tr');
++    const low = p.active && Number(p.stock_qty) <= Number(p.min_stock) && Number(p.min_stock) > 0;
++    const state = element('td');
++    state.append(element('span', p.active ? 'Ativo' : 'Inativo', `badge ${p.active ? 'active' : 'closed'}`));
++    const actions = element('td');
++    const tools = element('div', undefined, 'row-tools');
++    for (const [label, editing] of [['Visualizar', false], ['Editar', true]]) {
++      const button = element('button', label, 'ghost small');
++      button.type = 'button';
++      button.addEventListener('click', () => open(p.id, editing));
++      tools.append(button);
++    }
++    actions.append(tools);
++    tr.append(element('td', p.name, 'strong'), element('td', p.barcode),
++      element('td', money.format(p.sale_price), 'num'),
++      element('td', `${amount.format(p.stock_qty)} ${p.unit}${low ? ' (baixo)' : ''}`, low ? 'num low' : 'num'),
++      state, actions);
++    return tr;
++  }));
++
++  $('empty').hidden = data.total > 0;
++  $('empty').textContent = $('q').value || $('category').value || $('status').value
++    ? 'Nenhum produto corresponde à pesquisa.' : 'Nenhum produto cadastrado. Cadastre o primeiro ou importe uma planilha.';
++  $('count').textContent = `${data.total} produto(s) - página ${page} de ${last}`;
++  $('prev').disabled = page <= 1;
++  $('next').disabled = page >= last;
++}
++
++function reload() {
++  load().catch((err) => showMessage(err.message));
++}
++
++function setMode(editing) {
++  for (const name of FIELDS) $(`f-${name}`).disabled = !editing || (name === 'stock_qty' && Boolean(product));
++  $('save').hidden = !editing;
++  $('edit').hidden = editing;
++  $('toggle').hidden = !product;
++  $('title').textContent = !product ? 'Novo produto' : editing ? 'Editar produto' : 'Produto';
++  $('subtitle').textContent = product && editing
++    ? 'O estoque não é editado aqui: ele mudará pelas movimentações (próxima etapa).' : '';
++  document.querySelector('label[for=f-stock_qty]').textContent = product ? 'Estoque atual' : 'Quantidade inicial';
++}
++
++function fill() {
++  for (const name of FIELDS) {
++    const value = product ? product[name] : name === 'unit' ? 'UN' : '';
++    $(`f-${name}`).value = value === null ? '' : value !== '' && NUMBERS.includes(name) ? amount.format(value) : value;
++  }
++}
++
++async function open(id, editing) {
++  showMessage('');
++  showMessage('', false, $('form-message'));
++  try {
++    product = id ? (await api(`/api/products?supermarketId=${store.id}&id=${id}`)).product : null;
++  } catch (err) {
++    return showMessage(err.message);
++  }
++  fill();
++  setMode(editing);
++  if (product) $('toggle').textContent = product.active ? 'Inativar' : 'Reativar';
++  $('dialog').showModal();
++}
++
++$('form').addEventListener('submit', async (event) => {
++  event.preventDefault();
++  if (saving || $('save').hidden) return;
++  saving = true;
++  $('save').disabled = true;
++  const values = Object.fromEntries(FIELDS.map((name) => [name, $(`f-${name}`).value]));
++  try {
++    await api('/api/products', { action: product ? 'update' : 'create', supermarketId: store.id,
++      id: product?.id, updatedAt: product?.updated_at, product: values });
++    $('dialog').close();
++    showMessage(product ? 'Produto atualizado.' : 'Produto cadastrado.', true);
++    reload();
++  } catch (err) {
++    showMessage(err.message, false, $('form-message'));
++  }
++  saving = false;
++  $('save').disabled = false;
++});
++
++$('toggle').addEventListener('click', async () => {
++  const active = !product.active;
++  const unsaved = $('save').hidden ? '' : ' Alterações não salvas no formulário serão perdidas.';
++  if (!window.confirm(`${active ? 'Reativar' : 'Inativar'} "${product.name}"?${unsaved}`)) return;
++  try {
++    await api('/api/products', { action: 'set_status', supermarketId: store.id, id: product.id, active });
++    $('dialog').close();
++    showMessage(active ? 'Produto reativado.' : 'Produto inativado.', true);
++    reload();
++  } catch (err) {
++    showMessage(err.message, false, $('form-message'));
++  }
++});
++
++$('edit').addEventListener('click', () => setMode(true));
++$('cancel').addEventListener('click', () => $('dialog').close());
++$('new').addEventListener('click', () => open(null, true));
++$('q').addEventListener('input', () => {
++  clearTimeout(timer);
++  timer = setTimeout(() => { page = 1; reload(); }, 300);
++});
++for (const id of ['category', 'status']) $(id).addEventListener('change', () => { page = 1; reload(); });
++$('prev').addEventListener('click', () => { page -= 1; reload(); });
++$('next').addEventListener('click', () => { page += 1; reload(); });
++
++const start = () => openStorePage(async (sm) => { store = sm; await load(); });
++$('retry').addEventListener('click', start);
++start();
+diff --git a/public/shell.js b/public/shell.js
+index c860733..2872c23 100644
+--- a/public/shell.js
++++ b/public/shell.js
+@@ -7,10 +7,13 @@ const Shell = (() => {
+   const HOME = '/app.html';
+   const SELECT = '/supermercados.html';
+   const USERS = '/usuarios.html';
++  const PRODUCTS = '/produtos.html';
++  const IMPORT = '/importar.html';
+   const KEY = 'sms.nav';
+ 
+-  const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários' };
+-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT };
++  const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
++    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha' };
++  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS };
+   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ 
+   const path = location.pathname;
+@@ -109,7 +112,7 @@ const Shell = (() => {
+         <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+         <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
+         <p class="side-title">Operação</p>
+-        ${soon('PDV - Frente de caixa')}${soon('Produtos')}${soon('Estoque')}${soon('Compras')}
++        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a>${soon('Estoque')}${soon('Compras')}
+         <p class="side-title">Gestão</p>
+         ${soon('Financeiro')}${soon('Relatórios')}
+       </nav>
+@@ -158,12 +161,12 @@ const Shell = (() => {
+     location.assign(target);
+   });
+ 
+-  for (const id of ['go-home', 'nav-home']) {
++  for (const id of ['go-home', 'nav-home', 'nav-products']) {
+     $(id).addEventListener('click', (event) => {
+       if (hasStore !== false) return;
+       event.preventDefault();
+       menu(false);
+-      notify('Para abrir o painel, escolha um supermercado ativo e clique em ENTRAR.');
++      notify('Para abrir o painel e os módulos, escolha um supermercado ativo e clique em ENTRAR.');
+     });
+   }
+ 
+@@ -203,7 +206,7 @@ const Shell = (() => {
+   function setSupermarket(sm) {
+     currentRequest += 1;
+     hasStore = Boolean(sm);
+-    for (const id of ['go-home', 'nav-home']) $(id).classList.toggle('off', !sm);
++    for (const id of ['go-home', 'nav-home', 'nav-products']) $(id).classList.toggle('off', !sm);
+     $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
+     $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
+     $('store-slug').textContent = sm ? `@${sm.slug}` : '';
+diff --git a/public/style.css b/public/style.css
+index bdbab07..dd31f73 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -179,3 +179,19 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
+   .topbar .actions .btn,.topbar .actions button{padding:6px;white-space:normal;line-height:1.2}
+   .actions .icon{display:none}
+ }
++
++/* ---------- Produtos e importacao ---------- */
++a.module{text-decoration:none;color:var(--tinta)}
++a.module:hover{border-color:var(--verde)}
++.filter{width:auto;margin:0;flex:0 1 220px}
++.num{text-align:right;white-space:nowrap}
++.low{color:var(--perigo);font-weight:600}
++.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:14px}
++.pager .meta{margin:0}
++.dialog input:disabled,.dialog select:disabled{background:var(--papel);color:var(--tinta)}
++.field{min-width:0}
++#preview .head-actions{margin-bottom:12px}
++#preview .table-wrap{max-height:55vh;overflow:auto}
++input[type=file]{padding:8px}
++#preview .users-table{min-width:0}
++#preview td{overflow-wrap:anywhere}
+diff --git a/public/supermercados.js b/public/supermercados.js
+index fc10b6a..b488ded 100644
+--- a/public/supermercados.js
++++ b/public/supermercados.js
+@@ -251,7 +251,8 @@ function showNotice() {
+     paused: 'Essa partida foi pausada.',
+     closed: 'Essa partida foi encerrada.',
+     no_access: 'Você não tem mais acesso a essa partida.',
+-    missing: 'Essa partida não existe mais.'
++    missing: 'Essa partida não existe mais.',
++    none: 'Escolha um supermercado para abrir os produtos.'
+   };
+   if (texts[notice]) showMessage(texts[notice]);
+   history.replaceState(null, '', location.pathname);
+diff --git a/server.js b/server.js
+index be32ffe..5529ee4 100644
+--- a/server.js
++++ b/server.js
+@@ -19,6 +19,7 @@ const ROUTES = {
+   '/api/auth/logout': './api/auth/logout.js',
+   '/api/auth/me': './api/auth/me.js',
+   '/api/users': './api/users.js',
++  '/api/products': './api/products.js',
+   '/api/supermarkets': './api/supermarkets/index.js',
+   '/api/supermarkets/save': './api/supermarkets/save.js',
+   '/api/supermarkets/status': './api/supermarkets/status.js',
+diff --git a/sql/005_products.sql b/sql/005_products.sql
+new file mode 100644
+index 0000000..ae424f5
+--- /dev/null
++++ b/sql/005_products.sql
+@@ -0,0 +1,109 @@
++-- =============================================================
++-- Supermercado Simulator - Etapa 4: Produtos e importacao
++-- Requisito: sql/001 a 004 ja executados.
++-- Como executar: Supabase > SQL Editor > cole tudo > Run.
++-- Nao apaga nem altera tabelas existentes. Pode rodar mais de uma vez.
++-- =============================================================
++begin;
++
++create table if not exists public.products (
++  id              uuid primary key default gen_random_uuid(),
++  supermarket_id  uuid          not null references public.supermarkets (id) on delete restrict,
++  barcode         text          not null,
++  name            text          not null,
++  internal_code   text,
++  category        text,
++  brand           text,
++  cost_price      numeric(12,2),
++  sale_price      numeric(12,2) not null,
++  stock_qty       numeric(12,3) not null default 0,
++  min_stock       numeric(12,3) not null default 0,
++  unit            text          not null default 'UN',
++  expires_on      date,
++  active          boolean       not null default true,
++  created_by      uuid          references public.users (id) on delete set null,
++  created_at      timestamptz   not null default now(),
++  updated_at      timestamptz   not null default now(),
++  -- Pesquisa sem diferenciar acentos nem maiusculas.
++  search_text     text generated always as (
++    translate(lower(name || ' ' || barcode || ' ' || coalesce(internal_code, '')),
++      'áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ',
++      'aaaaaeeeeiiiiooooouuuucnaaaaaeeeeiiiiooooouuuucn')
++  ) stored,
++
++  constraint products_barcode_key unique (supermarket_id, barcode),
++  constraint products_barcode_check check (barcode ~ '^[0-9A-Za-z-]{3,32}$'),
++  constraint products_name_check check (char_length(btrim(name)) between 2 and 120),
++  constraint products_numbers_check check (
++    sale_price >= 0 and (cost_price is null or cost_price >= 0) and stock_qty >= 0 and min_stock >= 0),
++  constraint products_unit_check check (unit in ('UN','KG','G','L','ML','CX','PCT','FD','DZ','M'))
++);
++
++create index if not exists products_name_idx on public.products (supermarket_id, name);
++create index if not exists products_category_idx on public.products (supermarket_id, category);
++
++drop trigger if exists products_set_updated_at on public.products;
++create trigger products_set_updated_at before update on public.products
++  for each row execute function public.set_updated_at();
++
++create or replace function public.product_categories(p_supermarket uuid)
++returns setof text language sql stable set search_path = '' as $$
++  select distinct category from public.products
++   where supermarket_id = p_supermarket and category is not null
++   order by 1;
++$$;
++
++-- Importacao em UMA transacao: qualquer erro desfaz tudo.
++-- Estoque de produto existente NUNCA e alterado aqui.
++create or replace function public.import_products(
++  p_supermarket uuid, p_user uuid, p_new jsonb, p_updates jsonb)
++returns jsonb language plpgsql set search_path = '' as $$
++declare
++  u jsonb;
++  v_new integer := 0;
++  v_updated integer := 0;
++begin
++  perform 1 from public.supermarkets where id = p_supermarket and status = 'active' for share;
++  if not found then raise exception 'PARTIDA_INATIVA'; end if;
++
++  insert into public.products (supermarket_id, created_by, barcode, name, internal_code, category,
++    brand, cost_price, sale_price, stock_qty, min_stock, unit, expires_on)
++  select p_supermarket, p_user, r.barcode, r.name, r.internal_code, r.category,
++    r.brand, r.cost_price, r.sale_price, coalesce(r.stock_qty, 0), coalesce(r.min_stock, 0),
++    coalesce(r.unit, 'UN'), r.expires_on
++  from jsonb_to_recordset(p_new) as r(barcode text, name text, internal_code text, category text,
++    brand text, cost_price numeric, sale_price numeric, stock_qty numeric, min_stock numeric,
++    unit text, expires_on date);
++  get diagnostics v_new = row_count;
++
++  for u in select * from jsonb_array_elements(p_updates) loop
++    update public.products p set
++      name          = case when u ? 'name' then u->>'name' else p.name end,
++      internal_code = case when u ? 'internal_code' then u->>'internal_code' else p.internal_code end,
++      category      = case when u ? 'category' then u->>'category' else p.category end,
++      brand         = case when u ? 'brand' then u->>'brand' else p.brand end,
++      cost_price    = case when u ? 'cost_price' then (u->>'cost_price')::numeric else p.cost_price end,
++      sale_price    = case when u ? 'sale_price' then (u->>'sale_price')::numeric else p.sale_price end,
++      min_stock     = case when u ? 'min_stock' then (u->>'min_stock')::numeric else p.min_stock end,
++      unit          = case when u ? 'unit' then u->>'unit' else p.unit end,
++      expires_on    = case when u ? 'expires_on' then (u->>'expires_on')::date else p.expires_on end
++    where p.id = (u->>'id')::uuid and p.supermarket_id = p_supermarket
++      and p.updated_at = (u->>'updated_at')::timestamptz;
++    if not found then raise exception 'CATALOGO_MUDOU'; end if;
++    v_updated := v_updated + 1;
++  end loop;
++
++  return jsonb_build_object('imported', v_new, 'updated', v_updated);
++end;
++$$;
++
++-- Acesso somente pelo backend (chave secreta = service_role).
++alter table public.products enable row level security;
++revoke all on table public.products from anon, authenticated;
++revoke all on function public.product_categories(uuid) from public, anon, authenticated;
++revoke all on function public.import_products(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
++grant select, insert, update, delete on table public.products to service_role;
++grant execute on function public.product_categories(uuid) to service_role;
++grant execute on function public.import_products(uuid, uuid, jsonb, jsonb) to service_role;
++
++commit;

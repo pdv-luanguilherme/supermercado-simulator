@@ -251,7 +251,8 @@ function showNotice() {
     paused: 'Essa partida foi pausada.',
     closed: 'Essa partida foi encerrada.',
     no_access: 'Você não tem mais acesso a essa partida.',
-    missing: 'Essa partida não existe mais.'
+    missing: 'Essa partida não existe mais.',
+    none: 'Escolha um supermercado para abrir os produtos.'
   };
   if (texts[notice]) showMessage(texts[notice]);
   history.replaceState(null, '', location.pathname);

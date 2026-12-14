@@ -19,6 +19,7 @@ const ROUTES = {
   '/api/auth/logout': './api/auth/logout.js',
   '/api/auth/me': './api/auth/me.js',
   '/api/users': './api/users.js',
+  '/api/products': './api/products.js',
   '/api/supermarkets': './api/supermarkets/index.js',
   '/api/supermarkets/save': './api/supermarkets/save.js',
   '/api/supermarkets/status': './api/supermarkets/status.js',

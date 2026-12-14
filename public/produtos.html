@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Produtos - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <main class="page">
+    <p id="loading" class="meta" role="status">Carregando...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div id="content" hidden>
+      <div class="page-head">
+        <div><h1>Produtos</h1><p class="meta">Catálogo exclusivo deste supermercado.</p></div>
+        <div class="head-actions">
+          <a class="btn" href="/importar.html">Importar planilha</a>
+          <button id="new" type="button">Novo produto</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome, código de barras ou código interno"></div>
+        <select id="category" class="filter" aria-label="Categoria"></select>
+        <select id="status" class="filter" aria-label="Status"><option value="">Todos os status</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select>
+      </div>
+      <div class="table-wrap"><table class="users-table products-table">
+        <thead><tr><th>Produto</th><th>Código de barras</th><th class="num">Preço de venda</th><th class="num">Estoque</th><th>Status</th><th>Ações</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p id="empty" class="empty" hidden></p>
+      <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
+    </div>
+  </main>
+  <dialog id="dialog" class="dialog">
+    <form id="form" novalidate>
+      <h2 id="title">Produto</h2>
+      <p class="subtitle" id="subtitle"></p>
+      <div class="row"><div class="field"><label for="f-barcode">Código de barras *</label><input id="f-barcode" autocomplete="off" maxlength="32"></div><div class="field"><label for="f-internal_code">Código interno</label><input id="f-internal_code" autocomplete="off" maxlength="40"></div></div><div class="row"><div class="field"><label for="f-name">Nome do produto *</label><input id="f-name" autocomplete="off" maxlength="120"></div></div><div class="row"><div class="field"><label for="f-category">Categoria</label><input id="f-category" autocomplete="off" maxlength="60" list="category-list"></div><div class="field"><label for="f-brand">Marca</label><input id="f-brand" autocomplete="off" maxlength="60"></div></div><div class="row"><div class="field"><label for="f-cost_price">Preço de custo (R$)</label><input id="f-cost_price" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-sale_price">Preço de venda (R$) *</label><input id="f-sale_price" autocomplete="off" inputmode="decimal"></div></div><div class="row"><div class="field"><label for="f-stock_qty">Quantidade inicial</label><input id="f-stock_qty" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-min_stock">Estoque mínimo</label><input id="f-min_stock" autocomplete="off" inputmode="decimal"></div></div>
+      <div class="row"><div class="field"><label for="f-unit">Unidade</label><select id="f-unit"></select></div><div class="field"><label for="f-expires_on">Validade</label><input id="f-expires_on" autocomplete="off" type="date"></div></div>
+      <datalist id="category-list"></datalist>
+      <p id="form-message" class="message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="toggle" class="ghost danger" type="button">Inativar</button>
+        <button id="cancel" class="ghost" type="button" data-dismiss>Fechar</button>
+        <button id="edit" type="button">Editar</button>
+        <button id="save" type="submit">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/produtos.js"></script>
+</body>
+</html>
