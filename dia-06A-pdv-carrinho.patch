@@ -1,0 +1,635 @@
+diff --git a/api/products.js b/api/products.js
+index c6930ac..1511b7a 100644
+--- a/api/products.js
++++ b/api/products.js
+@@ -1,7 +1,9 @@
+ 'use strict';
+ 
+ // GET  /api/products?supermarketId[&id | &q&category&status&page]
++// GET  /api/products?supermarketId&view=pdv[&q]                       busca do caixa
+ // POST /api/products  { action: create|update|set_status|preview|import, supermarketId, ... }
++// POST /api/products  { action: cart, supermarketId, items: [{ id, quantity }] }
+ // A partida vem SEMPRE do cookie, revalidada no servidor. O supermarketId
+ // enviado so serve para recusar pedidos de uma aba desatualizada.
+ 
+@@ -12,6 +14,7 @@ const { resolveCurrent, isUuid } = require('../lib/supermarkets');
+ const { UNITS, FIELDS, plain, validateProduct } = require('../lib/products');
+ const { buildPlan } = require('../lib/import');
+ const { SheetError } = require('../lib/spreadsheet');
++const { parseItems, buildCart, searchProducts } = require('../lib/pdv');
+ 
+ const PAGE_SIZE = 50;
+ const MAX_FILE = 3 * 1024 * 1024;
+@@ -130,6 +133,7 @@ module.exports = async function handler(req, res) {
+     }
+ 
+     if (req.method === 'GET') {
++      if (params.get('view') === 'pdv') return json(res, 200, await searchProducts(storeId, params.get('q')));
+       if (!params.get('id')) return await list(res, storeId, params);
+       if (!isUuid(params.get('id'))) return json(res, 404, { error: 'Produto não encontrado.' });
+       const { data, error } = await db().from('products').select(FIELDS)
+@@ -138,6 +142,12 @@ module.exports = async function handler(req, res) {
+       return data ? json(res, 200, { product: data }) : json(res, 404, { error: 'Produto não encontrado.' });
+     }
+ 
++    // Apenas calcula: nao grava venda nem baixa estoque.
++    if (body.action === 'cart') {
++      const check = parseItems(body.items);
++      if (check.error) return json(res, 400, { error: check.error });
++      return json(res, 200, await buildCart(storeId, check.items));
++    }
+     if (['create', 'update', 'set_status'].includes(body.action)) return await save(res, storeId, user.id, body);
+     if (['preview', 'import'].includes(body.action)) return await importFile(res, storeId, user.id, body);
+     return json(res, 400, { error: 'Ação desconhecida.' });
+diff --git a/lib/pdv.js b/lib/pdv.js
+new file mode 100644
+index 0000000..af6e805
+--- /dev/null
++++ b/lib/pdv.js
+@@ -0,0 +1,108 @@
++'use strict';
++
++// Regras do PDV. Preco, subtotal e total saem SEMPRE do banco: o navegador
++// envia apenas { id, quantity }. A finalizacao (etapa futura) deve chamar
++// buildCart de novo e travar o estoque no banco antes de vender.
++
++const { db } = require('./db');
++const { plain } = require('./products');
++const { isUuid } = require('./supermarkets');
++
++const FIELDS = 'id, barcode, name, unit, sale_price, stock_qty, active';
++const FRACTIONAL = ['KG', 'G', 'L', 'ML', 'M']; // demais unidades: so inteiros
++const MAX_LINES = 100;
++const RESULTS = 30;
++
++// Conta em inteiros: centavos e milesimos, sem erro de ponto flutuante.
++const toCents = (value) => Math.round(Number(value) * 100);
++const toMilli = (value) => Math.round(Number(value) * 1000);
++const lineCents = (priceCents, milli) => Number((BigInt(priceCents) * BigInt(milli) + 500n) / 1000n);
++
++function view(p) {
++  return {
++    id: p.id, barcode: p.barcode, name: p.name, unit: p.unit,
++    price: Number(p.sale_price), stock: Number(p.stock_qty),
++    fractional: FRACTIONAL.includes(p.unit)
++  };
++}
++
++// Devolve { items } ou { error }.
++function parseItems(raw) {
++  if (!Array.isArray(raw)) return { error: 'Carrinho inválido.' };
++  if (raw.length > MAX_LINES) return { error: `O carrinho aceita até ${MAX_LINES} produtos diferentes.` };
++  const seen = new Set();
++  const items = [];
++  for (const item of raw) {
++    const id = item && item.id;
++    const quantity = item && item.quantity;
++    if (!isUuid(id) || seen.has(id)) return { error: 'Carrinho inválido.' };
++    if (typeof quantity !== 'number' || !(quantity > 0) || quantity >= 1e9 ||
++        Math.abs(quantity * 1000 - Math.round(quantity * 1000)) > 1e-4) {
++      return { error: 'Quantidade inválida.' };
++    }
++    seen.add(id);
++    items.push({ id, quantity: Math.round(quantity * 1000) / 1000 });
++  }
++  return { items };
++}
++
++// products: linhas do banco ja filtradas pela partida atual.
++function priceCart(items, products) {
++  const byId = new Map(products.map((p) => [p.id, p]));
++  let total = 0;
++  const lines = items.map(({ id, quantity }) => {
++    const p = byId.get(id);
++    if (!p) return { id, quantity, problem: 'not_found', subtotal: 0 };
++
++    const line = { ...view(p), quantity, problem: null, subtotal: 0 };
++    if (!p.active) line.problem = 'inactive';
++    else if (toMilli(p.stock_qty) <= 0) line.problem = 'out';
++    else if (!line.fractional && !Number.isInteger(quantity)) line.problem = 'fraction';
++    else if (toMilli(quantity) > toMilli(p.stock_qty)) line.problem = 'insufficient';
++
++    // Item indisponivel nao entra no total.
++    if (line.problem !== 'inactive' && line.problem !== 'out') {
++      const cents = lineCents(toCents(p.sale_price), toMilli(quantity));
++      line.subtotal = cents / 100;
++      total += cents;
++    }
++    return line;
++  });
++  return { lines, total: total / 100, ok: lines.every((line) => !line.problem) };
++}
++
++async function buildCart(storeId, items) {
++  if (!items.length) return priceCart([], []);
++  const { data, error } = await db().from('products').select(FIELDS)
++    .eq('supermarket_id', storeId).in('id', items.map((item) => item.id));
++  if (error) throw new Error(`conferir carrinho: ${error.message}`);
++  return priceCart(items, data || []);
++}
++
++// Somente produtos ativos da partida. O codigo de barras exato vem primeiro.
++async function searchProducts(storeId, text) {
++  const raw = String(text || '').trim().slice(0, 80);
++  const base = () => db().from('products').select(FIELDS)
++    .eq('supermarket_id', storeId).eq('active', true);
++
++  let exact = null;
++  if (raw) {
++    const found = await base().eq('barcode', raw).maybeSingle();
++    if (found.error) throw new Error(`buscar codigo: ${found.error.message}`);
++    exact = found.data;
++  }
++
++  let query = base();
++  const q = plain(raw);
++  if (q) query = query.ilike('search_text', `%${q.replace(/[\\%_]/g, '\\$&')}%`);
++  const { data, error } = await query.order('name').order('id').range(0, RESULTS - 1);
++  if (error) throw new Error(`buscar produtos: ${error.message}`);
++
++  const list = (data || []).filter((p) => !exact || p.id !== exact.id);
++  return {
++    products: (exact ? [exact, ...list] : list).map(view),
++    exactId: exact ? exact.id : null
++  };
++}
++
++module.exports = { MAX_LINES, parseItems, priceCart, buildCart, searchProducts };
+diff --git a/package.json b/package.json
+index 47c99b3..6569fb3 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/app.html b/public/app.html
+index 1d3da80..092ff18 100644
+--- a/public/app.html
++++ b/public/app.html
+@@ -51,7 +51,7 @@
+ 
+         <h2 class="section-title">Módulos</h2>
+         <section class="modules" aria-label="Módulos do supermercado">
+-          <article class="module soon"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Em breve</span></article>
++          <a class="module" href="/pdv.html"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Abrir</span></a>
+           <a class="module" href="/produtos.html"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span></a>
+           <a class="module" href="/estoque.html"><h3>Estoque</h3><p>Saldos e situação dos produtos.</p><span class="tag">Abrir</span></a>
+           <article class="module soon"><h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span></article>
+diff --git a/public/pdv.html b/public/pdv.html
+new file mode 100644
+index 0000000..c4c5a42
+--- /dev/null
++++ b/public/pdv.html
+@@ -0,0 +1,61 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <title>PDV - Supermercado Simulator</title>
++  <link rel="stylesheet" href="/style.css">
++</head>
++<body class="shell">
++  <main class="page">
++    <p id="loading" class="meta" role="status">Carregando...</p>
++    <p id="message" class="message" role="alert" hidden></p>
++    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <div id="content" hidden>
++      <div class="page-head">
++        <div>
++          <h1>Frente de caixa</h1>
++          <p class="meta">Partida: <strong id="pdv-store"></strong> &nbsp; Operador: <strong id="pdv-operator"></strong></p>
++        </div>
++      </div>
++
++      <section id="pdv-start" class="empty">
++        <p>Caixa livre.</p>
++        <button id="start" type="button">Iniciar venda</button>
++      </section>
++
++      <div id="pdv-sale" class="pdv" hidden>
++        <section aria-labelledby="search-title">
++          <h2 id="search-title">Produtos</h2>
++          <form id="search-form" role="search" class="pdv-search">
++            <input id="q" type="search" maxlength="80" autocomplete="off" aria-label="Pesquisar por nome ou código de barras" placeholder="Nome ou código de barras">
++            <button type="submit">Buscar</button>
++          </form>
++          <p id="found-note" class="meta" role="status"></p>
++          <ul id="found" class="pdv-found"></ul>
++        </section>
++
++        <section class="pdv-cart" aria-labelledby="cart-title">
++          <div class="pdv-cart-head">
++            <h2 id="cart-title">Carrinho</h2>
++            <button id="refresh" class="ghost small" type="button">Atualizar</button>
++            <button id="clear" class="ghost small danger" type="button">Limpar carrinho</button>
++          </div>
++          <p id="cart-message" class="message" role="alert" hidden></p>
++          <p id="cart-empty" class="meta">Carrinho vazio. Busque um produto ou leia o código de barras.</p>
++          <ul id="lines" class="pdv-lines"></ul>
++          <div class="pdv-total">
++            <span id="count">0 itens</span>
++            <span class="pdv-total-label">Total</span>
++            <output id="total" aria-live="polite">R$ 0,00</output>
++          </div>
++        </section>
++      </div>
++    </div>
++  </main>
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/pdv.js"></script>
++</body>
++</html>
+diff --git a/public/pdv.js b/public/pdv.js
+new file mode 100644
+index 0000000..c1d41da
+--- /dev/null
++++ b/public/pdv.js
+@@ -0,0 +1,286 @@
++'use strict';
++
++// Tela do PDV. O carrinho guarda apenas { id, quantity }; nomes, precos,
++// estoque, subtotais e total vem do servidor a cada alteracao.
++
++const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++const amount = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
++const PROBLEMS = {
++  not_found: 'Produto não existe mais neste supermercado. Remova o item.',
++  inactive: 'Produto inativo. Remova o item.',
++  out: 'Sem estoque. Remova o item.',
++  fraction: 'Esta unidade só aceita quantidade inteira.',
++  insufficient: 'Quantidade maior que o estoque disponível.'
++};
++
++let store = null;
++let storageKey = '';
++let lines = []; // ultima resposta do servidor
++let found = [];
++let busy = false; // uma alteracao do carrinho por vez
++let searchRequest = 0;
++let timer = null;
++
++function element(tag, text, className) {
++  const el = document.createElement(tag);
++  if (text !== undefined) el.textContent = text;
++  if (className) el.className = className;
++  return el;
++}
++
++const cartMessage = (text, ok) => showMessage(text, ok, $('cart-message'));
++const round = (value) => Math.round(value * 1000) / 1000;
++const items = () => lines.map(({ id, quantity }) => ({ id, quantity }));
++const inCart = (id) => (lines.find((line) => line.id === id) || {}).quantity || 0;
++
++// ---------- Venda em andamento (sobrevive a navegar e atualizar) ----------
++
++function readSale() {
++  try {
++    const value = JSON.parse(sessionStorage.getItem(storageKey));
++    return Array.isArray(value) ? value : null;
++  } catch (err) {
++    return null;
++  }
++}
++
++function writeSale() {
++  try {
++    sessionStorage.setItem(storageKey, JSON.stringify(items()));
++  } catch (err) {
++    // Sem armazenamento: o carrinho vale enquanto a tela estiver aberta.
++  }
++}
++
++// ---------- Carrinho ----------
++
++// Confere o carrinho no servidor e redesenha. Devolve true se deu certo.
++async function sync(next) {
++  if (busy) return false;
++  busy = true;
++  $('pdv-sale').setAttribute('aria-busy', 'true');
++  const before = new Map(lines.map((line) => [line.id, line.price]));
++  let ok = false;
++  try {
++    const cart = await api('/api/products', { action: 'cart', supermarketId: store.id, items: next });
++    lines = cart.lines;
++    writeSale();
++    const repriced = lines.filter((line) => before.get(line.id) !== undefined &&
++      line.price !== undefined && line.price !== before.get(line.id));
++    cartMessage(repriced.length ? `Preço atualizado: ${repriced.map((l) => l.name).join(', ')}.` : '', true);
++    $('total').textContent = money.format(cart.total);
++    ok = true;
++  } catch (err) {
++    cartMessage(err.message);
++  }
++  busy = false;
++  $('pdv-sale').removeAttribute('aria-busy');
++  renderCart();
++  renderFound();
++  return ok;
++}
++
++// Recusa o aumento que o servidor nao aceita (o estoque pode ter mudado).
++async function change(id, next) {
++  const previous = items();
++  const was = inCart(id);
++  if (!await sync(next)) return false;
++  const line = lines.find((l) => l.id === id);
++  if (!line || !line.problem || line.quantity <= was) return true;
++  await sync(previous);
++  cartMessage(`${line.name || 'Produto'}: não adicionado. ${PROBLEMS[line.problem]}`);
++  await search().catch(showError);
++  return false;
++}
++
++function setQuantity(id, quantity) {
++  return change(id, items().map((item) => (item.id === id ? { id, quantity } : item)));
++}
++
++async function add(product) {
++  if (busy) return false;
++  const current = inCart(product.id);
++  const free = round(product.stock - current);
++  // Unidades inteiras nunca recebem fracao de um saldo quebrado.
++  const step = product.fractional ? Math.min(1, free) : (free >= 1 ? 1 : 0);
++  if (step <= 0) {
++    cartMessage(`Não há mais estoque disponível de ${product.name}.`);
++    return false;
++  }
++  const next = current
++    ? items().map((item) => (item.id === product.id ? { id: item.id, quantity: round(current + step) } : item))
++    : [...items(), { id: product.id, quantity: step }];
++  return change(product.id, next);
++}
++
++// Quantidade digitada: aceita virgula; recusa o que o estoque nao cobre.
++function typed(line, text) {
++  const clean = text.trim().replace(',', '.');
++  const value = /^\d+(\.\d{1,3})?$/.test(clean) ? Number(clean) : NaN;
++  let error = '';
++  if (!(value > 0)) error = 'Informe uma quantidade maior que zero, com até 3 casas.';
++  else if (!line.fractional && !Number.isInteger(value)) error = `${line.name} só aceita quantidade inteira.`;
++  else if (value > line.stock) error = `Estoque disponível de ${line.name}: ${amount.format(line.stock)} ${line.unit}.`;
++  if (error) {
++    cartMessage(error);
++    return renderCart(); // volta a quantidade anterior
++  }
++  return setQuantity(line.id, value);
++}
++
++function button(label, className, name, action, disabled) {
++  const el = element('button', label, className);
++  el.type = 'button';
++  el.setAttribute('aria-label', name);
++  el.disabled = Boolean(disabled);
++  el.addEventListener('click', action);
++  return el;
++}
++
++function renderLine(line) {
++  const li = element('li');
++  const gone = ['not_found', 'inactive', 'out'].includes(line.problem);
++  const title = line.name || 'Produto indisponível';
++  const head = element('div', undefined, 'pdv-line-head');
++  head.append(element('strong', title),
++    element('strong', money.format(line.subtotal), 'num'));
++
++  const tools = element('div', undefined, 'pdv-qty');
++  if (!gone) {
++    const input = document.createElement('input');
++    input.value = String(line.quantity).replace('.', ',');
++    input.inputMode = line.fractional ? 'decimal' : 'numeric';
++    input.autocomplete = 'off';
++    input.setAttribute('aria-label', `Quantidade de ${title}`);
++    input.addEventListener('change', () => typed(line, input.value));
++
++    // Se o estoque caiu, diminuir ja ajusta para o que existe.
++    const available = line.fractional ? line.stock : Math.floor(line.stock);
++    const lower = Math.min(round(line.quantity - 1), available);
++    tools.append(
++      button('−', 'ghost small', `Diminuir ${title}`, () => setQuantity(line.id, lower), lower <= 0),
++      input,
++      button('+', 'ghost small', `Aumentar ${title}`, () => add(line), line.quantity >= available));
++  }
++  if (line.price !== undefined) {
++    tools.append(element('span', `${line.unit} x ${money.format(line.price)}`, 'meta'));
++  }
++  tools.append(button('Remover', 'ghost small danger', `Remover ${title}`,
++    () => sync(items().filter((item) => item.id !== line.id))));
++
++  li.append(head, tools);
++  if (line.problem) li.append(element('p', PROBLEMS[line.problem], 'low'));
++  return li;
++}
++
++function renderCart() {
++  $('lines').replaceChildren(...lines.map(renderLine));
++  $('cart-empty').hidden = lines.length > 0;
++  $('clear').disabled = !lines.length;
++  $('count').textContent = `${lines.length} ${lines.length === 1 ? 'item' : 'itens'}`;
++}
++
++// ---------- Busca ----------
++
++function renderFound() {
++  $('found').replaceChildren(...found.map((p) => {
++    const free = round(p.stock - inCart(p.id));
++    const none = p.fractional ? free <= 0 : free < 1;
++    const li = element('li');
++    const info = element('div');
++    info.append(element('strong', p.name), element('span', p.barcode, 'meta'),
++      element('span', p.stock > 0 ? `Disponível: ${amount.format(Math.max(free, 0))} ${p.unit}` : 'Sem estoque',
++        none ? 'low' : 'meta'));
++    li.append(info, element('strong', money.format(p.price), 'num'),
++      button('Adicionar', 'small', `Adicionar ${p.name}`, () => add(p), none));
++    return li;
++  }));
++}
++
++async function search() {
++  clearTimeout(timer);
++  const current = ++searchRequest;
++  const params = new URLSearchParams({ supermarketId: store.id, view: 'pdv', q: $('q').value });
++  const data = await api(`/api/products?${params}`);
++  if (current !== searchRequest) return null;
++  found = data.products;
++  $('found-note').textContent = found.length
++    ? (found.length >= 30 ? 'Mostrando os primeiros resultados. Refine a busca.' : '')
++    : ($('q').value.trim() ? 'Nenhum produto ativo corresponde à pesquisa.' : 'Nenhum produto ativo neste supermercado.');
++  renderFound();
++  return data;
++}
++
++const showError = (err) => cartMessage(err.message);
++
++$('q').addEventListener('input', () => {
++  clearTimeout(timer);
++  timer = setTimeout(() => search().catch(showError), 300);
++});
++
++// Enter (ou leitor de codigo de barras): codigo exato vai direto ao carrinho.
++$('search-form').addEventListener('submit', async (event) => {
++  event.preventDefault();
++  try {
++    const data = await search();
++    if (!data || !data.exactId) return;
++    if (await add(data.products.find((p) => p.id === data.exactId))) {
++      $('q').value = '';
++      await search();
++    }
++  } catch (err) {
++    showError(err);
++  }
++  $('q').focus();
++});
++
++// ---------- Venda ----------
++
++function showSale(open) {
++  $('pdv-start').hidden = open;
++  $('pdv-sale').hidden = !open;
++}
++
++async function refresh() {
++  if ($('pdv-sale').hidden || busy) return;
++  await sync(items());
++  await search().catch(showError);
++}
++
++$('start').addEventListener('click', async () => {
++  showSale(true);
++  writeSale();
++  renderCart();
++  $('q').focus();
++  await search().catch(showError);
++});
++
++$('refresh').addEventListener('click', refresh);
++$('clear').addEventListener('click', async () => {
++  if (busy || !window.confirm('Limpar todos os itens do carrinho?')) return;
++  if (await sync([])) $('q').focus();
++});
++
++// Ao voltar para a aba, preco e estoque podem ter mudado.
++document.addEventListener('visibilitychange', () => {
++  if (document.visibilityState === 'visible') refresh();
++});
++
++const start = () => openStorePage(async (sm) => {
++  store = sm;
++  const { user } = await api('/api/auth/me');
++  storageKey = `sms.pdv.${user.id}.${sm.id}`;
++  $('pdv-store').textContent = sm.name;
++  $('pdv-operator').textContent = user.username;
++
++  const saved = readSale();
++  showSale(Boolean(saved));
++  if (!saved) return;
++  // Mantem o que estava salvo mesmo se a conferencia falhar agora.
++  lines = saved.map((item) => ({ ...item, name: 'Conferindo...', subtotal: 0 }));
++  renderCart();
++  if (!await sync(saved)) throw new Error('Não foi possível conferir o carrinho.');
++  await search();
++});
++$('retry').addEventListener('click', start);
++start();
+diff --git a/public/shell.js b/public/shell.js
+index 1ea4b80..3a318ac 100644
+--- a/public/shell.js
++++ b/public/shell.js
+@@ -11,11 +11,13 @@ const Shell = (() => {
+   const IMPORT = '/importar.html';
+   const STOCK = '/estoque.html';
+   const HISTORY = '/historico.html';
++  const PDV = '/pdv.html';
+   const KEY = 'sms.nav';
+ 
+   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
+-    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque' };
+-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK };
++    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque',
++    [PDV]: 'PDV - Frente de caixa' };
++  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK, [PDV]: HOME };
+   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ 
+   const path = location.pathname;
+@@ -69,6 +71,10 @@ const Shell = (() => {
+     try {
+       sessionStorage.removeItem(KEY);
+       sessionStorage.removeItem('sms.usersSearch');
++      // Carrinhos do PDV nao passam para o proximo operador.
++      for (const key of Object.keys(sessionStorage)) {
++        if (key.startsWith('sms.pdv.')) sessionStorage.removeItem(key);
++      }
+     } catch (err) { /* sem armazenamento */ }
+   }
+ 
+@@ -114,7 +120,7 @@ const Shell = (() => {
+         <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+         <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
+         <p class="side-title">Operação</p>
+-        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
++        <a href="${PDV}" id="nav-pdv"${current(PDV)}>${icon('box')}PDV - Frente de caixa</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
+         <p class="side-title">Gestão</p>
+         ${soon('Financeiro')}${soon('Relatórios')}
+       </nav>
+@@ -163,7 +169,7 @@ const Shell = (() => {
+     location.assign(target);
+   });
+ 
+-  for (const id of ['go-home', 'nav-home', 'nav-products', 'nav-stock']) {
++  for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) {
+     $(id).addEventListener('click', (event) => {
+       if (hasStore !== false) return;
+       event.preventDefault();
+@@ -208,7 +214,7 @@ const Shell = (() => {
+   function setSupermarket(sm) {
+     currentRequest += 1;
+     hasStore = Boolean(sm);
+-    for (const id of ['go-home', 'nav-home', 'nav-products', 'nav-stock']) $(id).classList.toggle('off', !sm);
++    for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) $(id).classList.toggle('off', !sm);
+     $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
+     $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
+     $('store-slug').textContent = sm ? `@${sm.slug}` : '';
+diff --git a/public/style.css b/public/style.css
+index be555b5..003443d 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -195,3 +195,30 @@ a.module:hover{border-color:var(--verde)}
+ input[type=file]{padding:8px}
+ #preview .users-table{min-width:0}
+ #preview td{overflow-wrap:anywhere}
++
++/* ---------- PDV ---------- */
++.pdv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
++.pdv-search{display:flex;gap:8px;margin-bottom:10px}
++.pdv-search input{flex:1;min-width:0;margin:0;min-height:52px;font-size:1.1rem}
++.pdv ul{list-style:none;margin:0;padding:0}
++.pdv-found li{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--branco);border:1px solid var(--linha);border-bottom:0}
++.pdv-found li:last-child{border-bottom:1px solid var(--linha)}
++.pdv-found li>div{display:flex;flex-direction:column;flex:1;min-width:0;overflow-wrap:anywhere}
++.pdv-found .meta{margin:0}
++.pdv-cart{background:var(--branco);border:1px solid var(--linha);border-top:8px solid var(--p,var(--verde));border-radius:var(--r);padding:16px}
++.pdv-cart-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
++.pdv-cart-head h2{flex:1;margin:0}
++.pdv-lines li{padding:12px 0;border-top:1px solid var(--linha)}
++.pdv-line-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px;overflow-wrap:anywhere}
++.pdv-qty{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
++.pdv-qty button{min-width:44px;min-height:44px}
++.pdv-qty input{width:88px;margin:0;text-align:center}
++.pdv-qty .meta{margin:0;flex:1}
++.pdv-lines .low{margin:8px 0 0;font-size:.85rem}
++.pdv-total{display:grid;grid-template-columns:1fr auto;align-items:end;gap:0 12px;margin-top:8px;padding:14px 16px;background:var(--mata);color:#fff;border-radius:var(--r)}
++.pdv-total>span:first-child{grid-column:1/-1;font-size:.85rem;color:#c5ddd1}
++.pdv-total-label{font:600 1.1rem var(--titulo)}
++.pdv-total output{font:700 clamp(1.8rem,4vw,2.6rem) var(--titulo);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
++.pdv[aria-busy=true] .pdv-total output{opacity:.55}
++@media (min-width:1181px){.pdv-total{position:sticky;bottom:8px}}
++@media (max-width:1180px){.pdv{grid-template-columns:minmax(0,1fr)}}

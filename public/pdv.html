@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>PDV - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <main class="page">
+    <p id="loading" class="meta" role="status">Carregando...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div id="content" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Frente de caixa</h1>
+          <p class="meta">Partida: <strong id="pdv-store"></strong> &nbsp; Operador: <strong id="pdv-operator"></strong></p>
+        </div>
+      </div>
+
+      <section id="pdv-start" class="empty">
+        <p>Caixa livre.</p>
+        <button id="start" type="button">Iniciar venda</button>
+      </section>
+
+      <div id="pdv-sale" class="pdv" hidden>
+        <section aria-labelledby="search-title">
+          <h2 id="search-title">Produtos</h2>
+          <form id="search-form" role="search" class="pdv-search">
+            <input id="q" type="search" maxlength="80" autocomplete="off" aria-label="Pesquisar por nome ou código de barras" placeholder="Nome ou código de barras">
+            <button type="submit">Buscar</button>
+          </form>
+          <p id="found-note" class="meta" role="status"></p>
+          <ul id="found" class="pdv-found"></ul>
+        </section>
+
+        <section class="pdv-cart" aria-labelledby="cart-title">
+          <div class="pdv-cart-head">
+            <h2 id="cart-title">Carrinho</h2>
+            <button id="refresh" class="ghost small" type="button">Atualizar</button>
+            <button id="clear" class="ghost small danger" type="button">Limpar carrinho</button>
+          </div>
+          <p id="cart-message" class="message" role="alert" hidden></p>
+          <p id="cart-empty" class="meta">Carrinho vazio. Busque um produto ou leia o código de barras.</p>
+          <ul id="lines" class="pdv-lines"></ul>
+          <div class="pdv-total">
+            <span id="count">0 itens</span>
+            <span class="pdv-total-label">Total</span>
+            <output id="total" aria-live="polite">R$ 0,00</output>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/pdv.js"></script>
+</body>
+</html>

@@ -195,3 +195,30 @@ a.module:hover{border-color:var(--verde)}
 input[type=file]{padding:8px}
 #preview .users-table{min-width:0}
 #preview td{overflow-wrap:anywhere}
+
+/* ---------- PDV ---------- */
+.pdv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+.pdv-search{display:flex;gap:8px;margin-bottom:10px}
+.pdv-search input{flex:1;min-width:0;margin:0;min-height:52px;font-size:1.1rem}
+.pdv ul{list-style:none;margin:0;padding:0}
+.pdv-found li{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--branco);border:1px solid var(--linha);border-bottom:0}
+.pdv-found li:last-child{border-bottom:1px solid var(--linha)}
+.pdv-found li>div{display:flex;flex-direction:column;flex:1;min-width:0;overflow-wrap:anywhere}
+.pdv-found .meta{margin:0}
+.pdv-cart{background:var(--branco);border:1px solid var(--linha);border-top:8px solid var(--p,var(--verde));border-radius:var(--r);padding:16px}
+.pdv-cart-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.pdv-cart-head h2{flex:1;margin:0}
+.pdv-lines li{padding:12px 0;border-top:1px solid var(--linha)}
+.pdv-line-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px;overflow-wrap:anywhere}
+.pdv-qty{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pdv-qty button{min-width:44px;min-height:44px}
+.pdv-qty input{width:88px;margin:0;text-align:center}
+.pdv-qty .meta{margin:0;flex:1}
+.pdv-lines .low{margin:8px 0 0;font-size:.85rem}
+.pdv-total{display:grid;grid-template-columns:1fr auto;align-items:end;gap:0 12px;margin-top:8px;padding:14px 16px;background:var(--mata);color:#fff;border-radius:var(--r)}
+.pdv-total>span:first-child{grid-column:1/-1;font-size:.85rem;color:#c5ddd1}
+.pdv-total-label{font:600 1.1rem var(--titulo)}
+.pdv-total output{font:700 clamp(1.8rem,4vw,2.6rem) var(--titulo);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pdv[aria-busy=true] .pdv-total output{opacity:.55}
+@media (min-width:1181px){.pdv-total{position:sticky;bottom:8px}}
+@media (max-width:1180px){.pdv{grid-template-columns:minmax(0,1fr)}}

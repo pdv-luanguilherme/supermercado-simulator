@@ -1,7 +1,9 @@
 'use strict';
 
 // GET  /api/products?supermarketId[&id | &q&category&status&page]
+// GET  /api/products?supermarketId&view=pdv[&q]                       busca do caixa
 // POST /api/products  { action: create|update|set_status|preview|import, supermarketId, ... }
+// POST /api/products  { action: cart, supermarketId, items: [{ id, quantity }] }
 // A partida vem SEMPRE do cookie, revalidada no servidor. O supermarketId
 // enviado so serve para recusar pedidos de uma aba desatualizada.
 
@@ -12,6 +14,7 @@ const { resolveCurrent, isUuid } = require('../lib/supermarkets');
 const { UNITS, FIELDS, plain, validateProduct } = require('../lib/products');
 const { buildPlan } = require('../lib/import');
 const { SheetError } = require('../lib/spreadsheet');
+const { parseItems, buildCart, searchProducts } = require('../lib/pdv');
 
 const PAGE_SIZE = 50;
 const MAX_FILE = 3 * 1024 * 1024;
@@ -130,6 +133,7 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
+      if (params.get('view') === 'pdv') return json(res, 200, await searchProducts(storeId, params.get('q')));
       if (!params.get('id')) return await list(res, storeId, params);
       if (!isUuid(params.get('id'))) return json(res, 404, { error: 'Produto não encontrado.' });
       const { data, error } = await db().from('products').select(FIELDS)
@@ -138,6 +142,12 @@ module.exports = async function handler(req, res) {
       return data ? json(res, 200, { product: data }) : json(res, 404, { error: 'Produto não encontrado.' });
     }
 
+    // Apenas calcula: nao grava venda nem baixa estoque.
+    if (body.action === 'cart') {
+      const check = parseItems(body.items);
+      if (check.error) return json(res, 400, { error: check.error });
+      return json(res, 200, await buildCart(storeId, check.items));
+    }
     if (['create', 'update', 'set_status'].includes(body.action)) return await save(res, storeId, user.id, body);
     if (['preview', 'import'].includes(body.action)) return await importFile(res, storeId, user.id, body);
     return json(res, 400, { error: 'Ação desconhecida.' });
