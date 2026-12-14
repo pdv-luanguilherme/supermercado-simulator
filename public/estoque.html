@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Estoque - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <main class="page">
+    <p id="loading" class="meta" role="status">Carregando...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div id="content" hidden>
+      <div class="page-head">
+        <div><h1>Estoque</h1><p class="meta">Saldos dos produtos deste supermercado.</p></div>
+      </div>
+      <section class="stats" aria-label="Resumo do estoque">
+        <article class="stat"><span class="stat-label">Total de produtos</span><strong id="s-total">-</strong></article>
+        <article class="stat"><span class="stat-label">Com estoque disponível</span><strong id="s-available">-</strong></article>
+        <article class="stat"><span class="stat-label">Com estoque baixo</span><strong id="s-low">-</strong></article>
+        <article class="stat"><span class="stat-label">Sem estoque</span><strong id="s-out">-</strong></article>
+        <article class="stat"><span class="stat-label">Valor estimado (custo)</span><strong id="s-value">-</strong></article>
+      </section>
+      <p id="note" class="meta"></p>
+      <div class="toolbar">
+        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome ou código de barras"></div>
+      </div>
+      <div class="table-wrap"><table class="users-table">
+        <thead><tr><th>Produto</th><th>Código de barras</th><th>Categoria</th><th class="num">Quantidade atual</th><th class="num">Estoque mínimo</th><th class="num">Preço de custo</th><th>Situação</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p id="empty" class="empty" hidden></p>
+      <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
+    </div>
+  </main>
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/estoque.js"></script>
+</body>
+</html>

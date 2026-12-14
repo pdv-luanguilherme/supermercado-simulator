@@ -9,11 +9,12 @@ const Shell = (() => {
   const USERS = '/usuarios.html';
   const PRODUCTS = '/produtos.html';
   const IMPORT = '/importar.html';
+  const STOCK = '/estoque.html';
   const KEY = 'sms.nav';
 
   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
-    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha' };
-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS };
+    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque' };
+  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME };
   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
   const path = location.pathname;
@@ -112,7 +113,7 @@ const Shell = (() => {
         <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
         <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
         <p class="side-title">Operação</p>
-        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a>${soon('Estoque')}${soon('Compras')}
+        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK)}>${icon('box')}Estoque</a>${soon('Compras')}
         <p class="side-title">Gestão</p>
         ${soon('Financeiro')}${soon('Relatórios')}
       </nav>
@@ -161,7 +162,7 @@ const Shell = (() => {
     location.assign(target);
   });
 
-  for (const id of ['go-home', 'nav-home', 'nav-products']) {
+  for (const id of ['go-home', 'nav-home', 'nav-products', 'nav-stock']) {
     $(id).addEventListener('click', (event) => {
       if (hasStore !== false) return;
       event.preventDefault();
@@ -206,7 +207,7 @@ const Shell = (() => {
   function setSupermarket(sm) {
     currentRequest += 1;
     hasStore = Boolean(sm);
-    for (const id of ['go-home', 'nav-home', 'nav-products']) $(id).classList.toggle('off', !sm);
+    for (const id of ['go-home', 'nav-home', 'nav-products', 'nav-stock']) $(id).classList.toggle('off', !sm);
     $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
     $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
     $('store-slug').textContent = sm ? `@${sm.slug}` : '';
