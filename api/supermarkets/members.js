@@ -1,8 +1,9 @@
 'use strict';
 
 // GET  /api/supermarkets/members?id=UUID  -> participantes da partida
-// POST /api/supermarkets/members  { id, action: 'add' | 'remove', username, role }
-// role: 'player' (padrao) ou 'admin'. Para mudar o papel, remova e adicione.
+// POST /api/supermarkets/members  { id, action: 'add' | 'remove' | 'set_role', username, role }
+// role: 'player' (padrao) ou 'admin'. 'set_role' muda o papel de quem ja participa.
+// O papel 'admin' vale so dentro da partida: nao da privilegio global.
 // Partida encerrada nao muda.
 // Somente global_admin. Sem vinculo o usuario nao entra na partida.
 
@@ -92,6 +93,24 @@ module.exports = async function handler(req, res) {
         .eq('user_id', target.id);
 
       if (error) throw new Error(`remover participante: ${error.message}`);
+      return json(res, 200, { ok: true });
+    }
+
+    if (body.action === 'set_role') {
+      if (body.role !== 'admin' && body.role !== 'player') {
+        return json(res, 400, { error: 'Papel invalido.' });
+      }
+
+      const { data, error } = await db()
+        .from('supermarket_members')
+        .update({ role: body.role })
+        .eq('supermarket_id', supermarket.id)
+        .eq('user_id', target.id)
+        .select('role')
+        .maybeSingle();
+
+      if (error) throw new Error(`mudar papel: ${error.message}`);
+      if (!data) return json(res, 404, { error: 'O usuario nao participa desta partida.' });
       return json(res, 200, { ok: true });
     }
 

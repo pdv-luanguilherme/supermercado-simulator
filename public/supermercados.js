@@ -288,6 +288,7 @@ async function runStart() {
   user = session.user;
   who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
   admin.hidden = user.role !== 'global_admin';
+  document.getElementById('nav-users').hidden = user.role !== 'global_admin';
   setState('authenticated');
 
   try {

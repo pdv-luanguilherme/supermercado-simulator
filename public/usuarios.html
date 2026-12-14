@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Usuários - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <header class="sidebar">
+    <div class="brand">Supermercado Simulator</div>
+    <nav class="nav" aria-label="Menu principal">
+      <a href="/supermercados.html">Supermercados</a>
+      <a href="/usuarios.html" aria-current="page">Usuários</a>
+    </nav>
+    <div class="who"><span id="who">Carregando...</span></div>
+    <button id="logout" class="ghost small" type="button">Sair</button>
+  </header>
+
+  <main class="page wide">
+    <div class="page-head">
+      <div>
+        <h1>Usuários</h1>
+        <p class="meta">Contas de acesso e participação nas partidas. Somente o Administrador Global vê esta tela.</p>
+      </div>
+    </div>
+
+    <p id="loading" class="meta" role="status">Verificando sessão...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+
+    <div id="content" hidden>
+      <div class="toolbar">
+        <div class="search">
+          <label for="search" class="sr-only">Pesquisar por usuário</label>
+          <input id="search" type="search" maxlength="32" placeholder="Pesquisar por usuário"
+                 autocomplete="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <button id="new-user" class="primary" type="button">NOVO USUÁRIO</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="users-table">
+          <thead>
+            <tr>
+              <th>Usuário</th>
+              <th>Perfil</th>
+              <th>Situação</th>
+              <th>Criado em</th>
+              <th>Partidas</th>
+              <th>Ações</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty" hidden>Nenhum usuário encontrado.</p>
+      <p id="limited" class="meta" hidden>Mostrando os primeiros 200. Use a pesquisa para filtrar.</p>
+    </div>
+  </main>
+
+  <dialog id="new-dialog" class="dialog">
+    <form id="new-form" novalidate>
+      <h2>Novo usuário</h2>
+      <p class="subtitle">A conta nasce ativa. Depois de criar, você vincula o usuário às partidas.</p>
+
+      <label for="n-username">Usuário</label>
+      <input id="n-username" maxlength="32" required autocomplete="off"
+             autocapitalize="none" spellcheck="false">
+
+      <label for="n-password">Senha inicial (mínimo 8 caracteres)</label>
+      <input id="n-password" type="password" maxlength="72" required autocomplete="new-password">
+
+      <p id="new-message" class="message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="new-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="new-save" class="primary" type="submit">Criar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dialog" class="dialog">
+    <h2 id="e-title">Editar usuário</h2>
+    <p class="subtitle" id="e-subtitle"></p>
+
+    <form id="edit-form" novalidate>
+      <label for="e-username">Usuário</label>
+      <div class="inline-field">
+        <input id="e-username" maxlength="32" required autocomplete="off"
+               autocapitalize="none" spellcheck="false">
+        <button id="e-save" class="ghost small" type="submit">Salvar nome</button>
+      </div>
+    </form>
+
+    <section class="members">
+      <h3>Partidas</h3>
+      <ul id="e-members" class="member-list"></ul>
+      <div class="member-add">
+        <select id="e-supermarket" aria-label="Partida"></select>
+        <select id="e-role" aria-label="Papel na partida">
+          <option value="player">Jogador</option>
+          <option value="admin">Administrador</option>
+        </select>
+        <button id="e-add" class="ghost small" type="button">Vincular</button>
+      </div>
+      <p class="meta">O papel Administrador vale só dentro da partida. Não dá privilégio global.</p>
+    </section>
+
+    <p id="edit-message" class="message" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button id="e-close" class="ghost" type="button">Fechar</button>
+    </div>
+  </dialog>
+
+  <dialog id="pass-dialog" class="dialog">
+    <form id="pass-form" novalidate>
+      <h2>Redefinir senha</h2>
+      <p class="subtitle" id="p-subtitle"></p>
+
+      <label for="p-password">Nova senha (mínimo 8 caracteres)</label>
+      <input id="p-password" type="password" maxlength="72" required autocomplete="new-password">
+
+      <p class="meta" id="p-note">As sessões abertas desse usuário serão encerradas.</p>
+
+      <p id="pass-message" class="message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="pass-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="pass-save" class="primary" type="submit">Redefinir</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/usuarios.js"></script>
+</body>
+</html>
