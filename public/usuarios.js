@@ -5,7 +5,6 @@
 
 const $ = (id) => document.getElementById(id);
 
-const who = $('who');
 const loading = $('loading');
 const content = $('content');
 const message = $('message');
@@ -38,6 +37,7 @@ class ApiError extends Error {
 function goToLogin(reason) {
   if (redirecting) return;
   redirecting = true;
+  Shell.reset();
   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
 }
 
@@ -240,6 +240,7 @@ newForm.addEventListener('submit', async (event) => {
     newDialog.close();
     newForm.reset();
     search.value = '';
+    try { sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
     await loadUsers();
     showMessage(`Usuário "${data.user.username}" criado. Vincule-o às partidas.`, true);
     openEdit(data.user.id);
@@ -417,6 +418,7 @@ editForm.addEventListener('submit', async (event) => {
       eUsername.value = fresh.username;
       $('e-title').textContent = `Editar ${fresh.username}`;
     }
+    Shell.markClean(editDialog);
     setBox(editMessage, 'Nome atualizado.', true);
   } catch (err) {
     if (err.status !== 401) setBox(editMessage, err.message);
@@ -482,6 +484,7 @@ passForm.addEventListener('submit', async (event) => {
 
 search.addEventListener('input', () => {
   clearTimeout(searchTimer);
+  try { sessionStorage.setItem('sms.usersSearch', search.value); } catch (err) { /* opcional */ }
   searchTimer = setTimeout(() => {
     hideMessage();
     loadUsers().catch((err) => {
@@ -532,16 +535,20 @@ async function runStart() {
   }
 
   me = data.user;
-  who.textContent = `${me.username} - ${ROLE_LABEL[me.role] || me.role}`;
+  Shell.setUser(me);
+  Shell.refreshCurrent();
 
   // O servidor e quem decide; aqui so se evita mostrar a tela a quem nao pode.
   if (me.role !== 'global_admin') {
+    Shell.drop('/usuarios.html');
     location.replace('/supermercados.html');
     return;
   }
 
   loading.hidden = true;
   content.hidden = false;
+
+  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
 
   try {
     await loadUsers();
@@ -562,14 +569,5 @@ retry.addEventListener('click', () => {
   start().catch(() => showMessage('Falha inesperada ao carregar a tela.'));
 });
 
-$('logout').addEventListener('click', async () => {
-  $('logout').disabled = true;
-  try {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  } catch (err) {
-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
-  }
-  location.replace('/');
-});
 
 start().catch(() => showMessage('Falha inesperada ao carregar a tela.'));

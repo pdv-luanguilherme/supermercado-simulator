@@ -8,16 +8,12 @@
 
 const $ = (id) => document.getElementById(id);
 
-const who = $('who');
-const logout = $('logout');
-const appBody = $('app-body');
 const loading = $('loading');
 const content = $('content');
 const message = $('message');
 const retry = $('retry');
 
 const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 const MEMBER_ROLE_LABEL = { global_admin: 'Administrador Global', admin: 'Administrador da partida', player: 'Jogador' };
 
 let starting = null;
@@ -44,33 +40,9 @@ function showCheckingError(text) {
 function goToLogin(reason) {
   if (redirecting) return;
   redirecting = true;
+  Shell.reset();
   setState('checking');
   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
-}
-
-function initials(text) {
-  return String(text || '')
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join('')
-    .toUpperCase();
-}
-
-function fillLogo(box, sm) {
-  box.textContent = '';
-  if (sm.logoUrl) {
-    const img = document.createElement('img');
-    img.src = sm.logoUrl;
-    img.alt = '';
-    img.addEventListener('error', () => {
-      box.textContent = initials(sm.name);
-    });
-    box.append(img);
-  } else {
-    box.textContent = initials(sm.name);
-  }
 }
 
 function formatDate(value) {
@@ -81,26 +53,14 @@ function formatDate(value) {
 }
 
 function showSupermarket(sm, user) {
-  // Identidade da partida: so faixas, logotipo e destaques; o texto fica neutro.
-  appBody.style.setProperty('--p', sm.primaryColor);
-  appBody.style.setProperty('--s', sm.secondaryColor);
-
-  fillLogo($('logo'), sm);
-  fillLogo($('panel-logo'), sm);
+  Shell.setSupermarket(sm);
+  Shell.fillLogo($('panel-logo'), sm);
 
   const statusText = STATUS_LABEL[sm.status] || sm.status;
-  const badge = $('status');
-  badge.className = `badge ${sm.status}`;
-  badge.textContent = statusText;
-
-  $('store-name').textContent = sm.name;
-  $('store-slug').textContent = `@${sm.slug}`;
-  $('crumb-name').textContent = sm.name;
   $('name').textContent = sm.name;
   $('slug').textContent = `@${sm.slug}`;
   $('description').textContent = sm.description || '';
 
-  $('user-chip').textContent = user.username;
   $('st-status').textContent = statusText;
   $('st-role').textContent = MEMBER_ROLE_LABEL[sm.role] || sm.role || '-';
   $('st-user').textContent = user.username;
@@ -119,7 +79,7 @@ async function runStart() {
   try {
     meRes = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
   } catch (err) {
-    showCheckingError('Sem conexao com o servidor.');
+    showCheckingError('Sem conexão com o servidor.');
     return;
   }
 
@@ -129,17 +89,17 @@ async function runStart() {
     return;
   }
   if (!meRes.ok) {
-    showCheckingError(`Nao foi possivel verificar a sessao (HTTP ${meRes.status}).`);
+    showCheckingError(`Não foi possível verificar a sessão (HTTP ${meRes.status}).`);
     return;
   }
 
   const me = await meRes.json().catch(() => ({}));
   if (!me.user) {
-    showCheckingError('Resposta invalida do servidor.');
+    showCheckingError('Resposta inválida do servidor.');
     return;
   }
 
-  who.textContent = `${me.user.username} - ${ROLE_LABEL[me.user.role] || me.user.role}`;
+  Shell.setUser(me.user);
   setState('authenticated');
 
   // 2. Partida escolhida.
@@ -147,7 +107,7 @@ async function runStart() {
   try {
     res = await fetch('/api/supermarkets/current', { credentials: 'same-origin', cache: 'no-store' });
   } catch (err) {
-    setMessage('Sem conexao com o servidor.');
+    setMessage('Sem conexão com o servidor.');
     return;
   }
 
@@ -165,6 +125,7 @@ async function runStart() {
   if (!data.supermarket) {
     // Sem partida valida (nao escolhida, pausada, encerrada, sem vinculo): volta a selecao.
     const reason = data.reason && data.reason !== 'none' ? `?aviso=${encodeURIComponent(data.reason)}` : '';
+    Shell.drop('/app.html');
     location.replace(`/supermercados.html${reason}`);
     return;
   }
@@ -184,14 +145,5 @@ retry.addEventListener('click', () => {
   start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));
 });
 
-logout.addEventListener('click', async () => {
-  logout.disabled = true;
-  try {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  } catch (err) {
-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
-  }
-  location.replace('/');
-});
 
 start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));

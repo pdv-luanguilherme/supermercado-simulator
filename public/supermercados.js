@@ -3,8 +3,6 @@
 // Tela de selecao de supermercados (partidas).
 // Os dados vem sempre da API privada. A permissao e conferida no servidor.
 
-const who = document.getElementById('who');
-const logout = document.getElementById('logout');
 const hint = document.getElementById('hint');
 const grid = document.getElementById('grid');
 const emptyBox = document.getElementById('empty');
@@ -36,7 +34,6 @@ const memberAdd = document.getElementById('member-add');
 const memberRole = document.getElementById('member-role');
 
 const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
 let user = null;
 let supermarkets = [];
@@ -64,6 +61,7 @@ function setState(next) {
 function goToLogin(reason) {
   if (redirecting) return;
   redirecting = true;
+  Shell.reset();
   state = 'unauthenticated';
   setState('unauthenticated');
   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
@@ -81,17 +79,17 @@ async function fetchSession() {
   try {
     res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
   } catch (err) {
-    throw new ApiError('Sem conexao com o servidor.', 0);
+    throw new ApiError('Sem conexão com o servidor.', 0);
   }
 
   if (res.status === 401) {
     const data = await res.json().catch(() => ({}));
     return { user: null, reason: data.reason || 'sem_sessao' };
   }
-  if (!res.ok) throw new ApiError(`Nao foi possivel verificar a sessao (HTTP ${res.status}).`, res.status);
+  if (!res.ok) throw new ApiError(`Não foi possível verificar a sessão (HTTP ${res.status}).`, res.status);
 
   const data = await res.json().catch(() => ({}));
-  if (!data.user) throw new ApiError('Resposta invalida do servidor.', 500);
+  if (!data.user) throw new ApiError('Resposta inválida do servidor.', 500);
   return { user: data.user, reason: 'ok' };
 }
 
@@ -106,11 +104,11 @@ async function api(path, method, body) {
   if (res.status === 401) {
     const data = await res.json().catch(() => ({}));
     goToLogin(data.reason);
-    throw new ApiError('Sessao encerrada.', 401);
+    throw new ApiError('Sessão encerrada.', 401);
   }
 
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || 'Falha na operacao.', res.status);
+  if (!res.ok) throw new ApiError(data.error || 'Falha na operação.', res.status);
   return data;
 }
 
@@ -264,6 +262,7 @@ async function loadAll() {
   const data = await api('/api/supermarkets', 'GET');
   supermarkets = data.supermarkets || [];
   render();
+  Shell.refreshCurrent();
 }
 
 async function runStart() {
@@ -276,7 +275,7 @@ async function runStart() {
     session = await fetchSession();
   } catch (err) {
     // Falha de rede ou erro 5xx: nao e sessao expirada. Nao desloga.
-    showCheckingError(err.message || 'Sem conexao com o servidor.');
+    showCheckingError(err.message || 'Sem conexão com o servidor.');
     return;
   }
 
@@ -286,9 +285,8 @@ async function runStart() {
   }
 
   user = session.user;
-  who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+  Shell.setUser(user);
   admin.hidden = user.role !== 'global_admin';
-  document.getElementById('nav-users').hidden = user.role !== 'global_admin';
   setState('authenticated');
 
   try {
@@ -296,7 +294,7 @@ async function runStart() {
     showNotice();
   } catch (err) {
     if (err.status === 401) return;
-    showMessage(err.message || 'Sem conexao com o servidor.');
+    showMessage(err.message || 'Sem conexão com o servidor.');
   }
 }
 
@@ -313,7 +311,7 @@ async function enterSupermarket(sm, el) {
   el.disabled = true;
   try {
     await api('/api/supermarkets/select', 'POST', { id: sm.id });
-    location.replace('/app.html');
+    location.assign('/app.html');
   } catch (err) {
     showMessage(err.message);
     el.disabled = false;
@@ -335,7 +333,7 @@ async function changeStatus(sm, status) {
 
 async function closeSupermarket(sm) {
   const ok = window.confirm(
-    `Encerrar a partida "${sm.name}"? Ela nao pode ser reaberta depois.`
+    `Encerrar a partida "${sm.name}"? Ela não pode ser reaberta depois.`
   );
   if (!ok) return;
   await changeStatus(sm, 'closed');
@@ -536,15 +534,6 @@ for (const field of [memberInput, memberRole]) {
   });
 }
 
-logout.addEventListener('click', async () => {
-  logout.disabled = true;
-  try {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  } catch (err) {
-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
-  }
-  location.replace('/');
-});
 
 retry.addEventListener('click', () => {
   start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));

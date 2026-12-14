@@ -2,6 +2,8 @@
 
 // Tela de login. Sem cadastro publico.
 
+try { sessionStorage.removeItem('sms.nav'); sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
+
 const form = document.getElementById('login-form');
 const submit = document.getElementById('submit');
 const message = document.getElementById('message');
@@ -19,18 +21,18 @@ function clear() {
 
 // Motivo enviado pelas telas privadas quando a sessao caiu (?motivo=...).
 const REASONS = {
-  no_cookie: 'Seu navegador nao enviou o cookie de sessao. Entre de novo.',
-  not_found: 'Sessao nao encontrada no servidor. Entre de novo.',
-  bad_token: 'Cookie de sessao invalido. Entre de novo.',
-  expired: 'Sessao expirada. Entre de novo.',
-  revoked: 'Sessao encerrada. Entre de novo.',
+  no_cookie: 'Seu navegador não enviou o cookie de sessão. Entre de novo.',
+  not_found: 'Sessão não encontrada no servidor. Entre de novo.',
+  bad_token: 'Cookie de sessão inválido. Entre de novo.',
+  expired: 'Sessão expirada. Entre de novo.',
+  revoked: 'Sessão encerrada. Entre de novo.',
   user_inactive: 'Conta bloqueada. Fale com o administrador.'
 };
 
 const motivo = new URLSearchParams(location.search).get('motivo');
-if (motivo) show(REASONS[motivo] || `Sessao encerrada (${motivo}). Entre de novo.`);
+if (motivo) show(REASONS[motivo] || `Sessão encerrada (${motivo}). Entre de novo.`);
 
-// Sessao ja aberta? Vai direto para a area privada.
+// Sessão ja aberta? Vai direto para a area privada.
 // Erro de rede, HTTP 500 ou 401 mantem a tela de login. Nunca redireciona em ciclo.
 let submitting = false;
 
@@ -52,7 +54,7 @@ form.addEventListener('submit', async (event) => {
   const password = form.password.value;
 
   if (!username || !password) {
-    show('Preencha usuario e senha.');
+    show('Preencha usuário e senha.');
     return;
   }
 
@@ -76,12 +78,12 @@ form.addEventListener('submit', async (event) => {
     }
 
     submitting = false;
-    show(data.error || 'Nao foi possivel entrar.');
+    show(data.error || 'Não foi possível entrar.');
     form.password.value = '';
     form.password.focus();
   } catch (err) {
     submitting = false;
-    show('Sem conexao com o servidor.');
+    show('Sem conexão com o servidor.');
   } finally {
     submit.disabled = false;
     submit.textContent = 'Entrar';

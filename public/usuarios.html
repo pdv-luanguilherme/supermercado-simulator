@@ -8,16 +8,6 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="shell">
-  <header class="sidebar">
-    <div class="brand">Supermercado Simulator</div>
-    <nav class="nav" aria-label="Menu principal">
-      <a href="/supermercados.html">Supermercados</a>
-      <a href="/usuarios.html" aria-current="page">Usuários</a>
-    </nav>
-    <div class="who"><span id="who">Carregando...</span></div>
-    <button id="logout" class="ghost small" type="button">Sair</button>
-  </header>
-
   <main class="page wide">
     <div class="page-head">
       <div>
@@ -74,7 +64,7 @@
 
       <p id="new-message" class="message" role="alert" hidden></p>
       <div class="dialog-actions">
-        <button id="new-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="new-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
         <button id="new-save" class="primary" type="submit">Criar</button>
       </div>
     </form>
@@ -109,7 +99,7 @@
 
     <p id="edit-message" class="message" role="alert" hidden></p>
     <div class="dialog-actions">
-      <button id="e-close" class="ghost" type="button">Fechar</button>
+      <button id="e-close" data-dismiss class="ghost" type="button">Fechar</button>
     </div>
   </dialog>
 
@@ -125,12 +115,13 @@
 
       <p id="pass-message" class="message" role="alert" hidden></p>
       <div class="dialog-actions">
-        <button id="pass-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="pass-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
         <button id="pass-save" class="primary" type="submit">Redefinir</button>
       </div>
     </form>
   </dialog>
 
+  <script src="/shell.js"></script>
   <script src="/usuarios.js"></script>
 </body>
 </html>

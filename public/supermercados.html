@@ -8,26 +8,15 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="shell">
-  <header class="sidebar">
-    <div class="brand">Supermercado Simulator</div>
-    <nav class="nav" aria-label="Menu principal">
-      <a href="/supermercados.html" aria-current="page">Supermercados</a>
-      <a href="/usuarios.html" id="nav-users" hidden>Usuários</a>
-    </nav>
-    <div id="admin" hidden>
-      <p class="side-title">Administração</p>
-      <button id="new-supermarket" type="button">Novo supermercado</button>
-      <button id="new-user" type="button">Novo usuário</button>
-    </div>
-    <div class="who"><span id="who">Carregando...</span></div>
-    <button id="logout" class="ghost small" type="button">Sair</button>
-  </header>
-
   <main class="page wide">
     <div class="page-head">
       <div>
         <h1>Seus supermercados</h1>
         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
+      </div>
+      <div class="head-actions" id="admin" hidden>
+        <button id="new-supermarket" type="button">Novo supermercado</button>
+        <button id="new-user" class="ghost" type="button">Novo usuário</button>
       </div>
     </div>
 
@@ -95,7 +84,7 @@
       <p id="form-message" class="message" role="alert" hidden></p>
 
       <div class="dialog-actions">
-        <button id="form-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="form-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
         <button id="form-save" class="primary" type="submit">Salvar</button>
       </div>
     </form>
@@ -116,12 +105,13 @@
       <p id="user-message" class="message" role="alert" hidden></p>
 
       <div class="dialog-actions">
-        <button id="user-cancel" class="ghost" type="button">Cancelar</button>
+        <button id="user-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
         <button id="user-save" class="primary" type="submit">Criar</button>
       </div>
     </form>
   </dialog>
 
+  <script src="/shell.js"></script>
   <script src="/supermercados.js"></script>
 </body>
 </html>

@@ -1,0 +1,1116 @@
+diff --git a/package.json b/package.json
+index 3a03d53..4b46ee4 100644
+--- a/package.json
++++ b/package.json
+@@ -1,17 +1,17 @@
+-{
+-  "name": "supermercado-simulator",
+-  "version": "0.1.0",
+-  "private": true,
+-  "description": "Supermercado Simulator - autenticacao compartilhada",
+-  "scripts": {
+-    "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+-  },
+-  "engines": {
+-    "node": ">=20"
+-  },
+-  "dependencies": {
+-    "@supabase/supabase-js": "^2.45.0",
+-    "bcryptjs": "^2.4.3"
+-  }
+-}
++{
++  "name": "supermercado-simulator",
++  "version": "0.1.0",
++  "private": true,
++  "description": "Supermercado Simulator - autenticacao compartilhada",
++  "scripts": {
++    "dev": "node server.js",
++    "check": "node --check server.js && node --check api/users.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++  },
++  "engines": {
++    "node": ">=20"
++  },
++  "dependencies": {
++    "@supabase/supabase-js": "^2.45.0",
++    "bcryptjs": "^2.4.3"
++  }
++}
+diff --git a/public/app.html b/public/app.html
+index feb2b35..3fbb71e 100644
+--- a/public/app.html
++++ b/public/app.html
+@@ -7,48 +7,8 @@
+   <title>Supermercado - Supermercado Simulator</title>
+   <link rel="stylesheet" href="/style.css">
+ </head>
+-<body class="shell app" id="app-body">
+-  <aside class="sidebar" aria-label="Menu do supermercado">
+-    <div class="store">
+-      <div class="sm-logo" id="logo" aria-hidden="true"></div>
+-      <div class="store-text">
+-        <strong id="store-name">Carregando...</strong>
+-        <span id="store-slug"></span>
+-      </div>
+-    </div>
+-
+-    <nav class="nav" aria-label="Módulos">
+-      <a href="/app.html" aria-current="page">Painel</a>
+-      <p class="side-title">Operação</p>
+-      <span class="nav-item soon" aria-disabled="true">PDV - Frente de caixa <small>Em breve</small></span>
+-      <span class="nav-item soon" aria-disabled="true">Produtos <small>Em breve</small></span>
+-      <span class="nav-item soon" aria-disabled="true">Estoque <small>Em breve</small></span>
+-      <span class="nav-item soon" aria-disabled="true">Compras <small>Em breve</small></span>
+-      <p class="side-title">Gestão</p>
+-      <span class="nav-item soon" aria-disabled="true">Financeiro <small>Em breve</small></span>
+-      <span class="nav-item soon" aria-disabled="true">Relatórios <small>Em breve</small></span>
+-    </nav>
+-
+-    <div class="side-foot">
+-      <div class="who"><span id="who">Carregando...</span></div>
+-      <a class="side-link" href="/supermercados.html" id="switch">Trocar de supermercado</a>
+-      <button id="logout" class="ghost small" type="button">Sair</button>
+-    </div>
+-  </aside>
+-
+-  <div class="main-col">
+-    <header class="topbar">
+-      <div class="crumb">
+-        <span class="crumb-label">Partida atual</span>
+-        <strong id="crumb-name">-</strong>
+-      </div>
+-      <div class="topbar-right">
+-        <span class="badge active" id="status">-</span>
+-        <span class="user-chip" id="user-chip">-</span>
+-      </div>
+-    </header>
+-
+-    <main class="page">
++<body class="shell">
++  <main class="page">
+       <p id="loading" class="meta" role="status">Verificando sessão...</p>
+       <p id="message" class="message" role="alert" hidden></p>
+       <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+@@ -100,8 +60,8 @@
+         </section>
+       </div>
+     </main>
+-  </div>
+ 
++  <script src="/shell.js"></script>
+   <script src="/app.js"></script>
+ </body>
+ </html>
+diff --git a/public/app.js b/public/app.js
+index 4187f03..8d9e046 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -8,16 +8,12 @@
+ 
+ const $ = (id) => document.getElementById(id);
+ 
+-const who = $('who');
+-const logout = $('logout');
+-const appBody = $('app-body');
+ const loading = $('loading');
+ const content = $('content');
+ const message = $('message');
+ const retry = $('retry');
+ 
+ const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ const MEMBER_ROLE_LABEL = { global_admin: 'Administrador Global', admin: 'Administrador da partida', player: 'Jogador' };
+ 
+ let starting = null;
+@@ -44,35 +40,11 @@ function showCheckingError(text) {
+ function goToLogin(reason) {
+   if (redirecting) return;
+   redirecting = true;
++  Shell.reset();
+   setState('checking');
+   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
+ }
+ 
+-function initials(text) {
+-  return String(text || '')
+-    .split(/\s+/)
+-    .filter(Boolean)
+-    .slice(0, 2)
+-    .map((word) => word[0])
+-    .join('')
+-    .toUpperCase();
+-}
+-
+-function fillLogo(box, sm) {
+-  box.textContent = '';
+-  if (sm.logoUrl) {
+-    const img = document.createElement('img');
+-    img.src = sm.logoUrl;
+-    img.alt = '';
+-    img.addEventListener('error', () => {
+-      box.textContent = initials(sm.name);
+-    });
+-    box.append(img);
+-  } else {
+-    box.textContent = initials(sm.name);
+-  }
+-}
+-
+ function formatDate(value) {
+   if (!value) return '-';
+   const date = new Date(value);
+@@ -81,26 +53,14 @@ function formatDate(value) {
+ }
+ 
+ function showSupermarket(sm, user) {
+-  // Identidade da partida: so faixas, logotipo e destaques; o texto fica neutro.
+-  appBody.style.setProperty('--p', sm.primaryColor);
+-  appBody.style.setProperty('--s', sm.secondaryColor);
+-
+-  fillLogo($('logo'), sm);
+-  fillLogo($('panel-logo'), sm);
++  Shell.setSupermarket(sm);
++  Shell.fillLogo($('panel-logo'), sm);
+ 
+   const statusText = STATUS_LABEL[sm.status] || sm.status;
+-  const badge = $('status');
+-  badge.className = `badge ${sm.status}`;
+-  badge.textContent = statusText;
+-
+-  $('store-name').textContent = sm.name;
+-  $('store-slug').textContent = `@${sm.slug}`;
+-  $('crumb-name').textContent = sm.name;
+   $('name').textContent = sm.name;
+   $('slug').textContent = `@${sm.slug}`;
+   $('description').textContent = sm.description || '';
+ 
+-  $('user-chip').textContent = user.username;
+   $('st-status').textContent = statusText;
+   $('st-role').textContent = MEMBER_ROLE_LABEL[sm.role] || sm.role || '-';
+   $('st-user').textContent = user.username;
+@@ -119,7 +79,7 @@ async function runStart() {
+   try {
+     meRes = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+   } catch (err) {
+-    showCheckingError('Sem conexao com o servidor.');
++    showCheckingError('Sem conexão com o servidor.');
+     return;
+   }
+ 
+@@ -129,17 +89,17 @@ async function runStart() {
+     return;
+   }
+   if (!meRes.ok) {
+-    showCheckingError(`Nao foi possivel verificar a sessao (HTTP ${meRes.status}).`);
++    showCheckingError(`Não foi possível verificar a sessão (HTTP ${meRes.status}).`);
+     return;
+   }
+ 
+   const me = await meRes.json().catch(() => ({}));
+   if (!me.user) {
+-    showCheckingError('Resposta invalida do servidor.');
++    showCheckingError('Resposta inválida do servidor.');
+     return;
+   }
+ 
+-  who.textContent = `${me.user.username} - ${ROLE_LABEL[me.user.role] || me.user.role}`;
++  Shell.setUser(me.user);
+   setState('authenticated');
+ 
+   // 2. Partida escolhida.
+@@ -147,7 +107,7 @@ async function runStart() {
+   try {
+     res = await fetch('/api/supermarkets/current', { credentials: 'same-origin', cache: 'no-store' });
+   } catch (err) {
+-    setMessage('Sem conexao com o servidor.');
++    setMessage('Sem conexão com o servidor.');
+     return;
+   }
+ 
+@@ -165,6 +125,7 @@ async function runStart() {
+   if (!data.supermarket) {
+     // Sem partida valida (nao escolhida, pausada, encerrada, sem vinculo): volta a selecao.
+     const reason = data.reason && data.reason !== 'none' ? `?aviso=${encodeURIComponent(data.reason)}` : '';
++    Shell.drop('/app.html');
+     location.replace(`/supermercados.html${reason}`);
+     return;
+   }
+@@ -184,14 +145,5 @@ retry.addEventListener('click', () => {
+   start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));
+ });
+ 
+-logout.addEventListener('click', async () => {
+-  logout.disabled = true;
+-  try {
+-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+-  } catch (err) {
+-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
+-  }
+-  location.replace('/');
+-});
+ 
+ start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));
+diff --git a/public/login.js b/public/login.js
+index d820d12..16f57cc 100644
+--- a/public/login.js
++++ b/public/login.js
+@@ -2,6 +2,8 @@
+ 
+ // Tela de login. Sem cadastro publico.
+ 
++try { sessionStorage.removeItem('sms.nav'); sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
++
+ const form = document.getElementById('login-form');
+ const submit = document.getElementById('submit');
+ const message = document.getElementById('message');
+@@ -19,18 +21,18 @@ function clear() {
+ 
+ // Motivo enviado pelas telas privadas quando a sessao caiu (?motivo=...).
+ const REASONS = {
+-  no_cookie: 'Seu navegador nao enviou o cookie de sessao. Entre de novo.',
+-  not_found: 'Sessao nao encontrada no servidor. Entre de novo.',
+-  bad_token: 'Cookie de sessao invalido. Entre de novo.',
+-  expired: 'Sessao expirada. Entre de novo.',
+-  revoked: 'Sessao encerrada. Entre de novo.',
++  no_cookie: 'Seu navegador não enviou o cookie de sessão. Entre de novo.',
++  not_found: 'Sessão não encontrada no servidor. Entre de novo.',
++  bad_token: 'Cookie de sessão inválido. Entre de novo.',
++  expired: 'Sessão expirada. Entre de novo.',
++  revoked: 'Sessão encerrada. Entre de novo.',
+   user_inactive: 'Conta bloqueada. Fale com o administrador.'
+ };
+ 
+ const motivo = new URLSearchParams(location.search).get('motivo');
+-if (motivo) show(REASONS[motivo] || `Sessao encerrada (${motivo}). Entre de novo.`);
++if (motivo) show(REASONS[motivo] || `Sessão encerrada (${motivo}). Entre de novo.`);
+ 
+-// Sessao ja aberta? Vai direto para a area privada.
++// Sessão ja aberta? Vai direto para a area privada.
+ // Erro de rede, HTTP 500 ou 401 mantem a tela de login. Nunca redireciona em ciclo.
+ let submitting = false;
+ 
+@@ -52,7 +54,7 @@ form.addEventListener('submit', async (event) => {
+   const password = form.password.value;
+ 
+   if (!username || !password) {
+-    show('Preencha usuario e senha.');
++    show('Preencha usuário e senha.');
+     return;
+   }
+ 
+@@ -76,12 +78,12 @@ form.addEventListener('submit', async (event) => {
+     }
+ 
+     submitting = false;
+-    show(data.error || 'Nao foi possivel entrar.');
++    show(data.error || 'Não foi possível entrar.');
+     form.password.value = '';
+     form.password.focus();
+   } catch (err) {
+     submitting = false;
+-    show('Sem conexao com o servidor.');
++    show('Sem conexão com o servidor.');
+   } finally {
+     submit.disabled = false;
+     submit.textContent = 'Entrar';
+diff --git a/public/shell.js b/public/shell.js
+new file mode 100644
+index 0000000..c860733
+--- /dev/null
++++ b/public/shell.js
+@@ -0,0 +1,302 @@
++'use strict';
++
++// Estrutura comum das telas privadas: cabeçalho, menu lateral, navegação e
++// janelas. Carregado antes do script de cada página.
++
++const Shell = (() => {
++  const HOME = '/app.html';
++  const SELECT = '/supermercados.html';
++  const USERS = '/usuarios.html';
++  const KEY = 'sms.nav';
++
++  const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários' };
++  const PARENT = { [HOME]: SELECT, [USERS]: SELECT };
++  const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
++
++  const path = location.pathname;
++  let leaving = false;
++  let hasStore = null; // null = ainda não se sabe
++  let currentRequest = 0;
++
++  // ---------- Histórico da sessão (sobrevive a atualizar a página) ----------
++
++  function read() {
++    try {
++      const value = JSON.parse(sessionStorage.getItem(KEY));
++      return Array.isArray(value) ? value.filter((item) => Object.hasOwn(PAGES, item)) : [];
++    } catch (err) {
++      return [];
++    }
++  }
++
++  function write(stack) {
++    try {
++      sessionStorage.setItem(KEY, JSON.stringify(stack.slice(-20)));
++    } catch (err) {
++      // Sem armazenamento, o Voltar usa a tela "pai".
++    }
++  }
++
++  function record() {
++    const stack = read();
++    const entry = performance.getEntriesByType('navigation')[0];
++    // Voltar do próprio navegador: desfaz um passo em vez de empilhar.
++    if (entry && entry.type === 'back_forward' && stack[stack.length - 2] === path) stack.pop();
++    else if (stack[stack.length - 1] !== path) stack.push(path);
++    write(stack);
++  }
++
++  function backTarget() {
++    const stack = read();
++    const previous = stack[stack.length - 2];
++    return (previous !== path && previous) || PARENT[path] || null;
++  }
++
++  // Tira do histórico uma tela que deixou de ser acessível (evita ir e voltar sem fim).
++  function drop(page) {
++    write(read().filter((item, i, all) => item !== page && item !== all[i - 1]));
++    updateBack();
++  }
++
++  // Chamado ao encerrar a sessão: limpa o histórico e libera a saída.
++  function reset() {
++    leaving = true;
++    try {
++      sessionStorage.removeItem(KEY);
++      sessionStorage.removeItem('sms.usersSearch');
++    } catch (err) { /* sem armazenamento */ }
++  }
++
++  // ---------- Marcação ----------
++
++  const ICONS = {
++    menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
++    home: '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',
++    store: '<path d="M4 10v10h16V10M3 4h18l1 6H2zM9 20v-6h6v6"/>',
++    users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
++    exit: '<path d="M10 4H4v16h6M15 8l5 4-5 4M20 12H9"/>',
++    box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>'
++  };
++  const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
++  const current = (page) => (page === path ? ' aria-current="page"' : '');
++  const soon = (label) =>
++    `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
++
++  document.body.insertAdjacentHTML('afterbegin', `
++    <header class="topbar">
++      <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
++      <button id="back" class="ghost" type="button" hidden>← VOLTAR</button>
++      <div class="crumb">
++        <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
++        <strong id="crumb-name">Nenhum supermercado selecionado</strong>
++      </div>
++      <nav class="actions" aria-label="Ações da sessão">
++        <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
++        <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
++        <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
++      </nav>
++    </header>
++    <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
++      <div class="store">
++        <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
++        <div class="store-text">
++          <strong id="store-name">Supermercado Simulator</strong>
++          <span id="store-slug"></span>
++        </div>
++      </div>
++      <nav class="nav" aria-label="Módulos">
++        <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
++        <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
++        <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
++        <p class="side-title">Operação</p>
++        ${soon('PDV - Frente de caixa')}${soon('Produtos')}${soon('Estoque')}${soon('Compras')}
++        <p class="side-title">Gestão</p>
++        ${soon('Financeiro')}${soon('Relatórios')}
++      </nav>
++      <div class="who"><span id="who">Carregando...</span></div>
++    </aside>
++    <div class="scrim" id="scrim" hidden></div>
++  `);
++
++  const $ = (id) => document.getElementById(id);
++
++  function updateBack() {
++    $('back').hidden = !backTarget();
++  }
++
++  // ---------- Menu (tablet e celular) ----------
++
++  function menu(open) {
++    document.body.classList.toggle('menu-open', open);
++    $('scrim').hidden = !open;
++    $('menu-toggle').setAttribute('aria-expanded', String(open));
++  }
++
++  $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
++  $('scrim').addEventListener('click', () => menu(false));
++  document.addEventListener('keydown', (event) => {
++    if (event.key === 'Escape') menu(false);
++  });
++
++  // ---------- Ações ----------
++
++  function notify(text) {
++    const box = $('message');
++    box.textContent = text;
++    box.classList.remove('ok');
++    box.hidden = false;
++    box.scrollIntoView({ block: 'nearest' });
++  }
++
++  $('back').addEventListener('click', () => {
++    const target = backTarget();
++    if (!target) return;
++    const stack = read();
++    stack.pop();
++    if (stack[stack.length - 1] !== target) stack.push(target);
++    write(stack);
++    location.assign(target);
++  });
++
++  for (const id of ['go-home', 'nav-home']) {
++    $(id).addEventListener('click', (event) => {
++      if (hasStore !== false) return;
++      event.preventDefault();
++      menu(false);
++      notify('Para abrir o painel, escolha um supermercado ativo e clique em ENTRAR.');
++    });
++  }
++
++  $('logout').addEventListener('click', async () => {
++    const button = $('logout');
++    if (!confirmDiscard()) return;
++    button.disabled = true;
++    try {
++      const res = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
++      if (!res.ok) throw new Error(`HTTP ${res.status}`);
++    } catch (err) {
++      button.disabled = false;
++      notify('Não foi possível sair. Verifique a conexão e tente de novo.');
++      return;
++    }
++    reset();
++    location.replace('/');
++  });
++
++  // ---------- Identificação ----------
++
++  function initials(text) {
++    return String(text || '').split(/\s+/).filter(Boolean).slice(0, 2)
++      .map((word) => word[0]).join('').toUpperCase();
++  }
++
++  function fillLogo(box, sm) {
++    box.textContent = initials(sm.name);
++    if (!sm.logoUrl) return;
++    const img = document.createElement('img');
++    img.src = sm.logoUrl;
++    img.alt = '';
++    img.addEventListener('error', () => { box.textContent = initials(sm.name); });
++    box.replaceChildren(img);
++  }
++
++  function setSupermarket(sm) {
++    currentRequest += 1;
++    hasStore = Boolean(sm);
++    for (const id of ['go-home', 'nav-home']) $(id).classList.toggle('off', !sm);
++    $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
++    $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
++    $('store-slug').textContent = sm ? `@${sm.slug}` : '';
++    if (sm) {
++      fillLogo($('logo'), sm);
++      document.body.style.setProperty('--p', sm.primaryColor);
++      document.body.style.setProperty('--s', sm.secondaryColor);
++    } else {
++      $('logo').textContent = 'SS';
++      document.body.style.removeProperty('--p');
++      document.body.style.removeProperty('--s');
++    }
++  }
++
++  // Nas telas fora do painel: mostra qual é o supermercado atual.
++  async function refreshCurrent() {
++    const request = ++currentRequest;
++    try {
++      const res = await fetch('/api/supermarkets/current', { credentials: 'same-origin', cache: 'no-store' });
++      if (!res.ok) return;
++      const data = await res.json();
++      if (request === currentRequest) setSupermarket(data.supermarket);
++    } catch (err) {
++      // Só o cabeçalho fica sem o nome; a tela mostra os próprios erros.
++    }
++  }
++
++  function setUser(user) {
++    $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
++    $('nav-users').hidden = user.role !== 'global_admin';
++  }
++
++  // ---------- Janelas (dialogs) ----------
++
++  const baselines = new WeakMap();
++
++  // Campos que só são gravados ao salvar (ou ao adicionar).
++  function snapshot(dialog) {
++    return [...dialog.querySelectorAll('input, .field select')].map((field) => field.value).join('\u0000');
++  }
++
++  function markClean(dialog) {
++    baselines.set(dialog, snapshot(dialog));
++  }
++
++  function isDirty(dialog) {
++    return dialog.open && baselines.has(dialog) && baselines.get(dialog) !== snapshot(dialog);
++  }
++
++  function confirmDiscard() {
++    const dirty = [...document.querySelectorAll('dialog')].some(isDirty);
++    return !dirty || window.confirm('Há alterações não salvas. Descartar e voltar?');
++  }
++
++  function setupDialogs() {
++    for (const dialog of document.querySelectorAll('dialog')) {
++      const back = document.createElement('button');
++      back.type = 'button';
++      back.className = 'ghost small dialog-back';
++      back.textContent = '← VOLTAR';
++      back.addEventListener('click', () => dialog.close());
++      dialog.prepend(back);
++
++      // Captura: pergunta antes de o botão Voltar/Cancelar/Fechar agir.
++      dialog.addEventListener('click', (event) => {
++        if (!event.target.closest('.dialog-back, [data-dismiss]')) return;
++        if (confirmDiscard()) return;
++        event.preventDefault();
++        event.stopPropagation();
++      }, true);
++      dialog.addEventListener('cancel', (event) => {
++        if (!confirmDiscard()) event.preventDefault();
++      });
++
++      new MutationObserver(() => { if (dialog.open) markClean(dialog); })
++        .observe(dialog, { attributes: true, attributeFilter: ['open'] });
++    }
++  }
++
++  window.addEventListener('beforeunload', (event) => {
++    if (leaving || ![...document.querySelectorAll('dialog')].some(isDirty)) return;
++    event.preventDefault();
++    event.returnValue = '';
++  });
++
++  // Tela restaurada do cache do navegador: recarrega para revalidar a sessão.
++  window.addEventListener('pageshow', (event) => {
++    if (event.persisted) location.reload();
++  });
++
++  record();
++  updateBack();
++  setupDialogs();
++
++  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean };
++})();
+diff --git a/public/style.css b/public/style.css
+index 0b20d28..bdbab07 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -36,16 +36,7 @@ body.login{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+ .card button{width:100%}
+ .card .message{margin-top:14px}
+ 
+-/* Estrutura com menu lateral */
+-body.shell{display:grid;grid-template-columns:240px minmax(0,1fr)}
+-.sidebar{background:var(--mata);color:#fff;padding:22px 14px;display:flex;flex-direction:column;gap:18px;height:100vh;position:sticky;top:0;overflow:auto}
+-.brand{font-size:1.15rem;padding:0 10px}
+-.nav{display:flex;flex-direction:column;gap:4px}
+-.nav a,.sidebar button,.sidebar button.ghost{display:flex;align-items:center;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:var(--r);background:transparent;color:#e4f1ea;font-weight:600;text-decoration:none;text-align:left}
+-.nav a:hover,.sidebar button:hover,.sidebar button.ghost:hover{background:#ffffff17}
+-.nav a[aria-current]{background:var(--branco);color:var(--mata)}
+-.side-title{margin:0;padding:12px 12px 2px;border-top:1px solid #ffffff2b;font-size:.8rem;color:#a9cbbb}
+-.who{margin-top:auto;font-size:.85rem;color:#c5ddd1;padding:0 12px}
++/* Página */
+ .page{padding:28px clamp(16px,3vw,40px);min-width:0}
+ .page-head{border-bottom:1px solid var(--linha);margin-bottom:22px;padding-bottom:6px}
+ 
+@@ -90,33 +81,11 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border-bottom:
+ 
+ /* Area interna do supermercado (ERP/PDV) */
+ .badge.pending{background:#e3ecf7;color:#1f4a7a}
+-body.app{grid-template-columns:260px minmax(0,1fr)}
+-body.app .sidebar{gap:14px;border-top:6px solid var(--p,var(--verde))}
+-.store{display:flex;align-items:center;gap:12px;padding:4px 8px 12px;border-bottom:1px solid #ffffff2b}
+-.store .sm-logo{width:48px;height:48px;font-size:1rem;color:var(--tinta)}
+-.store-text{display:flex;flex-direction:column;min-width:0}
+-.store-text strong{font:700 1.02rem var(--titulo);overflow-wrap:anywhere;line-height:1.2}
+-.store-text span{font-size:.8rem;color:#a9cbbb;overflow-wrap:anywhere}
+-body.app .nav a[aria-current]{border-left:5px solid var(--p,var(--verde));padding-left:8px}
+-.nav-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:6px 12px;border-radius:var(--r);color:#e4f1ea;font-weight:600;font-size:.92rem}
+-.nav-item.soon{color:#8fb3a2;cursor:not-allowed}
+-.nav-item small{font-size:.68rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding:2px 6px;border:1px solid #ffffff33;border-radius:99px}
+-.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;border-top:1px solid #ffffff2b;padding-top:12px}
+-body.app .who{margin-top:0}
+-.side-link{display:flex;align-items:center;min-height:44px;padding:8px 12px;border:1px solid #ffffff44;border-radius:var(--r);color:#fff;font-weight:600;font-size:.92rem;text-decoration:none}
+-.side-link:hover{background:#ffffff17}
+-.main-col{min-width:0;display:flex;flex-direction:column}
+-.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;padding:8px clamp(16px,3vw,40px);background:var(--branco);border-bottom:1px solid var(--linha);border-top:4px solid var(--s,var(--verde-2))}
+-.crumb{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+-.crumb-label{font-size:.75rem;color:var(--cinza);text-transform:uppercase;letter-spacing:.05em}
+-.crumb strong{font:700 1.05rem var(--titulo);overflow-wrap:anywhere}
+-.topbar-right{display:flex;align-items:center;gap:12px;flex:none}
+-.user-chip{padding:5px 12px;border:1px solid var(--linha);border-radius:99px;background:var(--papel);font-weight:600;font-size:.85rem}
+-body.app .panel{max-width:none;margin-bottom:18px}
++.shell .panel{max-width:none;margin-bottom:18px}
+ .partida-name{font-size:1.5rem;margin:0 0 2px}
+ .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:26px}
+ .stat{background:var(--branco);border:1px solid var(--linha);border-left:5px solid var(--p,var(--verde));border-radius:var(--r);padding:14px 16px}
+-.stat-label{display:block;font-size:.78rem;color:var(--cinza);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
++.stat-label{display:block;font-size:.78rem;color:var(--cinza);margin-bottom:4px}
+ .stat strong{font:700 1.1rem var(--titulo);overflow-wrap:anywhere}
+ .section-title{margin:0 0 12px;font-size:1.05rem}
+ .modules{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:14px}
+@@ -126,9 +95,6 @@ body.app .panel{max-width:none;margin-bottom:18px}
+ .module.soon{background:#f8faf9;border-style:dashed}
+ .module .tag{margin-top:auto;align-self:flex-start;padding:2px 10px;border-radius:99px;background:var(--folha);color:var(--verde-2);font-size:.75rem;font-weight:600}
+ 
+-@media (max-width:1100px) and (min-width:821px){
+-  body.app{grid-template-columns:220px minmax(0,1fr)}
+-}
+ /* Usuarios */
+ .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+ .badge.blocked{background:#fbeceb;color:#7d231d}
+@@ -137,7 +103,7 @@ body.app .panel{max-width:none;margin-bottom:18px}
+ .search input{margin:0}
+ .table-wrap{overflow-x:auto;background:var(--branco);border:1px solid var(--linha);border-radius:var(--r)}
+ .users-table{min-width:860px}
+-.users-table th{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mata);white-space:nowrap}
++.users-table th{font-size:.78rem;color:var(--mata);white-space:nowrap}
+ .users-table td{vertical-align:middle}
+ .users-table tbody tr:hover{background:#f7faf8}
+ .users-table td.strong{font-weight:600}
+@@ -152,27 +118,64 @@ body.app .panel{max-width:none;margin-bottom:18px}
+ .member-list select{width:auto;margin:0;min-height:38px;padding:4px 8px}
+ #e-supermarket{flex:1 1 180px;width:auto}
+ 
+-@media (max-width:820px){
+-  body.app{display:block}
+-  body.app .sidebar{border-top-width:6px}
+-  .store{border:0;padding:0;margin-right:auto}
+-  body.app .nav{flex:1 1 100%}
+-  .nav-item.soon,.nav .side-title{display:none}
+-  .side-foot{margin-top:0;flex-direction:row;flex-wrap:wrap;align-items:center;border:0;padding:0;flex:1 1 100%}
+-  .side-foot .who{margin-right:auto}
+-  .topbar{flex-wrap:wrap}
+-}
+-
+-@media (max-width:820px){
+-  body.shell{display:block}
+-  .sidebar{height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center;padding:12px}
+-  .nav,#admin{display:flex;flex-direction:row;flex-wrap:wrap;gap:4px}
+-  .sidebar button,.sidebar button.ghost,.nav a{width:auto}
+-  .side-title{display:none}
+-  .who{margin:0 0 0 auto}
+-}
+ @media (max-width:640px){
+   body.login{display:block}
+   .login-brand{padding:20px}.login-brand .brand{font-size:1.5rem}
+   .card{margin:0 auto}
+ }
++
++/* ---------- Estrutura global: cabeçalho e menu lateral ---------- */
++body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}
++.sidebar{grid-column:1;grid-row:1/3;position:sticky;top:0;height:100vh;height:100dvh;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:18px 14px;background:var(--mata);color:#fff;border-top:6px solid var(--p,var(--verde))}
++.topbar{grid-column:2;grid-row:1;align-self:stretch;position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;min-height:66px;padding:10px clamp(12px,2.5vw,32px);background:var(--branco);border-bottom:1px solid var(--linha);border-top:4px solid var(--s,var(--verde-2))}
++.shell>.page{grid-column:2;grid-row:2}
++.crumb{display:flex;flex-direction:column;flex:1 1 160px;min-width:0;line-height:1.25}
++.crumb-label{font-size:.78rem;color:var(--cinza)}
++.crumb strong{font:700 1.05rem var(--titulo);overflow-wrap:anywhere}
++.actions{display:flex;flex-wrap:wrap;gap:8px}
++.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 14px;border:1px solid #b7c5be;border-radius:var(--r);background:var(--branco);color:var(--tinta);font-weight:600;font-size:.95rem;text-decoration:none}
++.btn:hover{background:var(--folha)}
++.btn.off{opacity:.6}
++.topbar button,.topbar .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:.85rem;white-space:nowrap}
++.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
++.topbar .menu-toggle,.scrim{display:none}
++.store{display:flex;align-items:center;gap:12px;padding:4px 8px 14px;border-bottom:1px solid #ffffff2b}
++.store .sm-logo{width:48px;height:48px;font-size:1rem;color:var(--tinta)}
++.store-text{display:flex;flex-direction:column;min-width:0}
++.store-text strong{font:700 1.02rem/1.2 var(--titulo);overflow-wrap:anywhere}
++.store-text span{font-size:.8rem;color:#a9cbbb;overflow-wrap:anywhere}
++.nav{display:flex;flex-direction:column;gap:4px}
++.nav a,.nav-item{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border-radius:var(--r);color:#e4f1ea;font-weight:600;font-size:.92rem;text-decoration:none}
++.nav a:hover{background:#ffffff17}
++.nav a[aria-current]{background:var(--branco);color:var(--mata)}
++.nav a.off:not([aria-current]){color:#8fb3a2}
++.side-title{margin:8px 0 0;padding:10px 12px 2px;border-top:1px solid #ffffff2b;font-size:.8rem;color:#a9cbbb}
++.nav-item.soon{color:#8fb3a2;cursor:not-allowed}
++.nav-item small{margin-left:auto;font-size:.7rem;padding:1px 6px;border:1px solid #ffffff33;border-radius:99px;white-space:nowrap}
++.who{margin-top:auto;padding:12px 12px 0;border-top:1px solid #ffffff2b;font-size:.85rem;color:#c5ddd1;overflow-wrap:anywhere}
++
++.page-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px}
++.head-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
++.dialog-back{margin-bottom:14px}
++.message::before{content:"! ";font-weight:700}
++.message.ok::before{content:"✓ "}
++
++@media (max-width:1180px){
++  .topbar .actions span,.menu-toggle span{font-size:.78rem}
++}
++/* Tablet e celular: menu lateral abre por cima */
++@media (max-width:1024px){
++  body.shell{grid-template-columns:minmax(0,1fr)}
++  .topbar,.shell>.page{grid-column:1}
++  .topbar .menu-toggle{display:inline-flex}
++  .sidebar{position:fixed;left:0;z-index:20;width:min(280px,85vw);transform:translateX(-100%);visibility:hidden}
++  .menu-open .sidebar{transform:none;visibility:visible}
++  .scrim{display:block;position:fixed;inset:0;z-index:15;background:#06120dad}
++}
++@media (max-width:640px){
++  .topbar{position:static}
++  .crumb{order:3;flex-basis:100%}
++  .actions{width:100%;display:grid;grid-template-columns:1fr 1.6fr 1fr}
++  .topbar .actions .btn,.topbar .actions button{padding:6px;white-space:normal;line-height:1.2}
++  .actions .icon{display:none}
++}
+diff --git a/public/supermercados.html b/public/supermercados.html
+index 42b998f..919ab90 100644
+--- a/public/supermercados.html
++++ b/public/supermercados.html
+@@ -8,27 +8,16 @@
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+-  <header class="sidebar">
+-    <div class="brand">Supermercado Simulator</div>
+-    <nav class="nav" aria-label="Menu principal">
+-      <a href="/supermercados.html" aria-current="page">Supermercados</a>
+-      <a href="/usuarios.html" id="nav-users" hidden>Usuários</a>
+-    </nav>
+-    <div id="admin" hidden>
+-      <p class="side-title">Administração</p>
+-      <button id="new-supermarket" type="button">Novo supermercado</button>
+-      <button id="new-user" type="button">Novo usuário</button>
+-    </div>
+-    <div class="who"><span id="who">Carregando...</span></div>
+-    <button id="logout" class="ghost small" type="button">Sair</button>
+-  </header>
+-
+   <main class="page wide">
+     <div class="page-head">
+       <div>
+         <h1>Seus supermercados</h1>
+         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
+       </div>
++      <div class="head-actions" id="admin" hidden>
++        <button id="new-supermarket" type="button">Novo supermercado</button>
++        <button id="new-user" class="ghost" type="button">Novo usuário</button>
++      </div>
+     </div>
+ 
+     <p id="loading" class="meta" role="status">Verificando sessão...</p>
+@@ -95,7 +84,7 @@
+       <p id="form-message" class="message" role="alert" hidden></p>
+ 
+       <div class="dialog-actions">
+-        <button id="form-cancel" class="ghost" type="button">Cancelar</button>
++        <button id="form-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+         <button id="form-save" class="primary" type="submit">Salvar</button>
+       </div>
+     </form>
+@@ -116,12 +105,13 @@
+       <p id="user-message" class="message" role="alert" hidden></p>
+ 
+       <div class="dialog-actions">
+-        <button id="user-cancel" class="ghost" type="button">Cancelar</button>
++        <button id="user-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+         <button id="user-save" class="primary" type="submit">Criar</button>
+       </div>
+     </form>
+   </dialog>
+ 
++  <script src="/shell.js"></script>
+   <script src="/supermercados.js"></script>
+ </body>
+ </html>
+diff --git a/public/supermercados.js b/public/supermercados.js
+index 3f58476..fc10b6a 100644
+--- a/public/supermercados.js
++++ b/public/supermercados.js
+@@ -3,8 +3,6 @@
+ // Tela de selecao de supermercados (partidas).
+ // Os dados vem sempre da API privada. A permissao e conferida no servidor.
+ 
+-const who = document.getElementById('who');
+-const logout = document.getElementById('logout');
+ const hint = document.getElementById('hint');
+ const grid = document.getElementById('grid');
+ const emptyBox = document.getElementById('empty');
+@@ -36,7 +34,6 @@ const memberAdd = document.getElementById('member-add');
+ const memberRole = document.getElementById('member-role');
+ 
+ const STATUS_LABEL = { pending: 'Não iniciada', active: 'Ativa', paused: 'Pausada', closed: 'Encerrada' };
+-const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ 
+ let user = null;
+ let supermarkets = [];
+@@ -64,6 +61,7 @@ function setState(next) {
+ function goToLogin(reason) {
+   if (redirecting) return;
+   redirecting = true;
++  Shell.reset();
+   state = 'unauthenticated';
+   setState('unauthenticated');
+   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
+@@ -81,17 +79,17 @@ async function fetchSession() {
+   try {
+     res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+   } catch (err) {
+-    throw new ApiError('Sem conexao com o servidor.', 0);
++    throw new ApiError('Sem conexão com o servidor.', 0);
+   }
+ 
+   if (res.status === 401) {
+     const data = await res.json().catch(() => ({}));
+     return { user: null, reason: data.reason || 'sem_sessao' };
+   }
+-  if (!res.ok) throw new ApiError(`Nao foi possivel verificar a sessao (HTTP ${res.status}).`, res.status);
++  if (!res.ok) throw new ApiError(`Não foi possível verificar a sessão (HTTP ${res.status}).`, res.status);
+ 
+   const data = await res.json().catch(() => ({}));
+-  if (!data.user) throw new ApiError('Resposta invalida do servidor.', 500);
++  if (!data.user) throw new ApiError('Resposta inválida do servidor.', 500);
+   return { user: data.user, reason: 'ok' };
+ }
+ 
+@@ -106,11 +104,11 @@ async function api(path, method, body) {
+   if (res.status === 401) {
+     const data = await res.json().catch(() => ({}));
+     goToLogin(data.reason);
+-    throw new ApiError('Sessao encerrada.', 401);
++    throw new ApiError('Sessão encerrada.', 401);
+   }
+ 
+   const data = await res.json().catch(() => ({}));
+-  if (!res.ok) throw new ApiError(data.error || 'Falha na operacao.', res.status);
++  if (!res.ok) throw new ApiError(data.error || 'Falha na operação.', res.status);
+   return data;
+ }
+ 
+@@ -264,6 +262,7 @@ async function loadAll() {
+   const data = await api('/api/supermarkets', 'GET');
+   supermarkets = data.supermarkets || [];
+   render();
++  Shell.refreshCurrent();
+ }
+ 
+ async function runStart() {
+@@ -276,7 +275,7 @@ async function runStart() {
+     session = await fetchSession();
+   } catch (err) {
+     // Falha de rede ou erro 5xx: nao e sessao expirada. Nao desloga.
+-    showCheckingError(err.message || 'Sem conexao com o servidor.');
++    showCheckingError(err.message || 'Sem conexão com o servidor.');
+     return;
+   }
+ 
+@@ -286,9 +285,8 @@ async function runStart() {
+   }
+ 
+   user = session.user;
+-  who.textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
++  Shell.setUser(user);
+   admin.hidden = user.role !== 'global_admin';
+-  document.getElementById('nav-users').hidden = user.role !== 'global_admin';
+   setState('authenticated');
+ 
+   try {
+@@ -296,7 +294,7 @@ async function runStart() {
+     showNotice();
+   } catch (err) {
+     if (err.status === 401) return;
+-    showMessage(err.message || 'Sem conexao com o servidor.');
++    showMessage(err.message || 'Sem conexão com o servidor.');
+   }
+ }
+ 
+@@ -313,7 +311,7 @@ async function enterSupermarket(sm, el) {
+   el.disabled = true;
+   try {
+     await api('/api/supermarkets/select', 'POST', { id: sm.id });
+-    location.replace('/app.html');
++    location.assign('/app.html');
+   } catch (err) {
+     showMessage(err.message);
+     el.disabled = false;
+@@ -335,7 +333,7 @@ async function changeStatus(sm, status) {
+ 
+ async function closeSupermarket(sm) {
+   const ok = window.confirm(
+-    `Encerrar a partida "${sm.name}"? Ela nao pode ser reaberta depois.`
++    `Encerrar a partida "${sm.name}"? Ela não pode ser reaberta depois.`
+   );
+   if (!ok) return;
+   await changeStatus(sm, 'closed');
+@@ -536,15 +534,6 @@ for (const field of [memberInput, memberRole]) {
+   });
+ }
+ 
+-logout.addEventListener('click', async () => {
+-  logout.disabled = true;
+-  try {
+-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+-  } catch (err) {
+-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
+-  }
+-  location.replace('/');
+-});
+ 
+ retry.addEventListener('click', () => {
+   start().catch(() => showCheckingError('Falha inesperada ao carregar a tela.'));
+diff --git a/public/usuarios.html b/public/usuarios.html
+index 873d6de..42978aa 100644
+--- a/public/usuarios.html
++++ b/public/usuarios.html
+@@ -8,16 +8,6 @@
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+-  <header class="sidebar">
+-    <div class="brand">Supermercado Simulator</div>
+-    <nav class="nav" aria-label="Menu principal">
+-      <a href="/supermercados.html">Supermercados</a>
+-      <a href="/usuarios.html" aria-current="page">Usuários</a>
+-    </nav>
+-    <div class="who"><span id="who">Carregando...</span></div>
+-    <button id="logout" class="ghost small" type="button">Sair</button>
+-  </header>
+-
+   <main class="page wide">
+     <div class="page-head">
+       <div>
+@@ -74,7 +64,7 @@
+ 
+       <p id="new-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+-        <button id="new-cancel" class="ghost" type="button">Cancelar</button>
++        <button id="new-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+         <button id="new-save" class="primary" type="submit">Criar</button>
+       </div>
+     </form>
+@@ -109,7 +99,7 @@
+ 
+     <p id="edit-message" class="message" role="alert" hidden></p>
+     <div class="dialog-actions">
+-      <button id="e-close" class="ghost" type="button">Fechar</button>
++      <button id="e-close" data-dismiss class="ghost" type="button">Fechar</button>
+     </div>
+   </dialog>
+ 
+@@ -125,12 +115,13 @@
+ 
+       <p id="pass-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+-        <button id="pass-cancel" class="ghost" type="button">Cancelar</button>
++        <button id="pass-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+         <button id="pass-save" class="primary" type="submit">Redefinir</button>
+       </div>
+     </form>
+   </dialog>
+ 
++  <script src="/shell.js"></script>
+   <script src="/usuarios.js"></script>
+ </body>
+ </html>
+diff --git a/public/usuarios.js b/public/usuarios.js
+index 01beb36..1dfb3a2 100644
+--- a/public/usuarios.js
++++ b/public/usuarios.js
+@@ -5,7 +5,6 @@
+ 
+ const $ = (id) => document.getElementById(id);
+ 
+-const who = $('who');
+ const loading = $('loading');
+ const content = $('content');
+ const message = $('message');
+@@ -38,6 +37,7 @@ class ApiError extends Error {
+ function goToLogin(reason) {
+   if (redirecting) return;
+   redirecting = true;
++  Shell.reset();
+   location.replace(reason ? `/?motivo=${encodeURIComponent(reason)}` : '/');
+ }
+ 
+@@ -240,6 +240,7 @@ newForm.addEventListener('submit', async (event) => {
+     newDialog.close();
+     newForm.reset();
+     search.value = '';
++    try { sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
+     await loadUsers();
+     showMessage(`Usuário "${data.user.username}" criado. Vincule-o às partidas.`, true);
+     openEdit(data.user.id);
+@@ -417,6 +418,7 @@ editForm.addEventListener('submit', async (event) => {
+       eUsername.value = fresh.username;
+       $('e-title').textContent = `Editar ${fresh.username}`;
+     }
++    Shell.markClean(editDialog);
+     setBox(editMessage, 'Nome atualizado.', true);
+   } catch (err) {
+     if (err.status !== 401) setBox(editMessage, err.message);
+@@ -482,6 +484,7 @@ passForm.addEventListener('submit', async (event) => {
+ 
+ search.addEventListener('input', () => {
+   clearTimeout(searchTimer);
++  try { sessionStorage.setItem('sms.usersSearch', search.value); } catch (err) { /* opcional */ }
+   searchTimer = setTimeout(() => {
+     hideMessage();
+     loadUsers().catch((err) => {
+@@ -532,10 +535,12 @@ async function runStart() {
+   }
+ 
+   me = data.user;
+-  who.textContent = `${me.username} - ${ROLE_LABEL[me.role] || me.role}`;
++  Shell.setUser(me);
++  Shell.refreshCurrent();
+ 
+   // O servidor e quem decide; aqui so se evita mostrar a tela a quem nao pode.
+   if (me.role !== 'global_admin') {
++    Shell.drop('/usuarios.html');
+     location.replace('/supermercados.html');
+     return;
+   }
+@@ -543,6 +548,8 @@ async function runStart() {
+   loading.hidden = true;
+   content.hidden = false;
+ 
++  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
++
+   try {
+     await loadUsers();
+   } catch (err) {
+@@ -562,14 +569,5 @@ retry.addEventListener('click', () => {
+   start().catch(() => showMessage('Falha inesperada ao carregar a tela.'));
+ });
+ 
+-$('logout').addEventListener('click', async () => {
+-  $('logout').disabled = true;
+-  try {
+-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+-  } catch (err) {
+-    // O cookie e apagado pela resposta; se falhar, o usuario ainda pode tentar de novo.
+-  }
+-  location.replace('/');
+-});
+ 
+ start().catch(() => showMessage('Falha inesperada ao carregar a tela.'));
