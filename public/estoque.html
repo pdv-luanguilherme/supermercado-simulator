@@ -15,6 +15,12 @@
     <div id="content" hidden>
       <div class="page-head">
         <div><h1>Estoque</h1><p class="meta">Saldos dos produtos deste supermercado.</p></div>
+        <div class="head-actions">
+          <button type="button" data-move="entry">Entrada</button>
+          <button type="button" data-move="exit">Saída</button>
+          <button type="button" data-move="adjustment">Ajuste</button>
+          <a class="btn" href="/historico.html">Histórico</a>
+        </div>
       </div>
       <section class="stats" aria-label="Resumo do estoque">
         <article class="stat"><span class="stat-label">Total de produtos</span><strong id="s-total">-</strong></article>
@@ -35,8 +41,29 @@
       <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
     </div>
   </main>
+  <dialog id="m-dialog" class="dialog">
+    <form id="m-form" novalidate>
+      <h2 id="m-title">Movimentação</h2>
+      <div class="field"><label for="m-search">Buscar produto</label><input id="m-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
+      <div class="field"><label for="m-product">Produto *</label><select id="m-product"></select></div>
+      <p id="m-balance" class="meta" role="status"></p>
+      <div class="field"><label for="m-quantity" id="m-quantity-label">Quantidade *</label><input id="m-quantity" inputmode="decimal" autocomplete="off"></div>
+      <p id="m-difference" class="meta" role="status"></p>
+      <div class="field" id="m-reason-field"><label for="m-reason">Motivo *</label><select id="m-reason">
+        <option value="">Escolha o motivo</option><option>Venda ou retirada</option><option>Perda</option><option>Avaria</option><option>Consumo interno</option><option>Outros</option>
+      </select></div>
+      <div class="field"><label for="m-detail" id="m-detail-label">Observação</label><input id="m-detail" maxlength="160" autocomplete="off"></div>
+      <p id="m-message" class="message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="ghost" type="button" id="m-cancel" data-dismiss>Fechar</button>
+        <button type="submit" id="m-save">Registrar</button>
+      </div>
+    </form>
+  </dialog>
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
   <script src="/estoque.js"></script>
+  <script src="/seletor-produto.js"></script>
+  <script src="/movimentar.js"></script>
 </body>
 </html>

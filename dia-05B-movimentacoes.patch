@@ -1,0 +1,771 @@
+diff --git a/api/stock.js b/api/stock.js
+index 28fb9d8..2afc2cc 100644
+--- a/api/stock.js
++++ b/api/stock.js
+@@ -1,14 +1,17 @@
+ 'use strict';
+ 
+-// GET /api/stock?supermarketId[&q&page]  (somente consulta)
++// GET  /api/stock?supermarketId[&q&page]                          saldos
++// GET  /api/stock?supermarketId&view=products[&q&all]             selecao de produto
++// GET  /api/stock?supermarketId&view=history[&product&type&from&to&page]
++// POST /api/stock { supermarketId, productId, type, quantity, reason, detail, expected, requestId }
+ // A partida vem do cookie, revalidada no servidor. O supermarketId
+ // enviado so serve para recusar pedidos de uma aba desatualizada.
+ 
+ const { db } = require('../lib/db');
+-const { json, onlyMethod } = require('../lib/http');
++const { json, readJson } = require('../lib/http');
+ const { getSessionUser } = require('../lib/auth');
+-const { resolveCurrent } = require('../lib/supermarkets');
+-const { plain } = require('../lib/products');
++const { resolveCurrent, isUuid } = require('../lib/supermarkets');
++const { plain, parseField } = require('../lib/products');
+ 
+ const PAGE_SIZE = 50;
+ const FIELDS = 'id, barcode, name, category, cost_price, stock_qty, min_stock, unit, active';
+@@ -24,8 +27,112 @@ function fail(error, context) {
+   throw new Error(`${context}: ${error.message}`);
+ }
+ 
++const TYPES = ['entry', 'exit', 'adjustment'];
++const EXIT_REASONS = ['Venda ou retirada', 'Perda', 'Avaria', 'Consumo interno', 'Outros'];
++const HISTORY = 'id, movement_type, quantity, qty_before, qty_after, reason, created_by_name, created_at, ' +
++  'product:products(name, barcode, unit)';
++
++// Erros levantados por register_stock_movement (sql/007).
++const ERRORS = {
++  DADOS_INVALIDOS: [400, 'Dados inválidos.'],
++  QUANTIDADE_INVALIDA: [400, 'Quantidade inválida.'],
++  MOTIVO_OBRIGATORIO: [400, 'Informe o motivo.'],
++  PARTIDA_INATIVA: [409, 'A partida não está ativa.'],
++  PRODUTO_NAO_ENCONTRADO: [404, 'Produto não encontrado neste supermercado.'],
++  PRODUTO_INATIVO: [409, 'Produto inativo não pode ser movimentado.'],
++  ESTOQUE_INSUFICIENTE: [409, 'Estoque insuficiente para essa saída.'],
++  SALDO_MUDOU: [409, 'O saldo mudou enquanto você conferia. Confira o saldo atualizado e confirme de novo.'],
++  SEM_DIFERENCA: [400, 'A quantidade informada é igual ao saldo. Não há o que ajustar.'],
++  LIMITE_EXCEDIDO: [400, 'O saldo ultrapassaria o limite permitido.'],
++  REQUISICAO_REPETIDA: [409, 'Este formulário já foi registrado. Confira o histórico antes de repetir.']
++};
++
++const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
++
++async function pickProducts(res, storeId, params) {
++  let query = db().from('products').select('id, barcode, name, unit, stock_qty, active')
++    .eq('supermarket_id', storeId);
++  if (!params.get('all')) query = query.eq('active', true);
++  const q = plain(params.get('q') || '').trim().slice(0, 80);
++  if (q) query = query.ilike('search_text', `%${escapeLike(q)}%`);
++  const { data, error } = await query.order('name').order('id').range(0, 29);
++  if (error) fail(error, 'buscar produtos');
++  return json(res, 200, { products: data || [] });
++}
++
++async function history(res, storeId, params) {
++  let query = db().from('stock_movements').select(HISTORY, { count: 'exact' }).eq('supermarket_id', storeId);
++  const product = params.get('product');
++  const type = params.get('type');
++  if (product) {
++    if (!isUuid(product)) return json(res, 400, { error: 'Produto inválido.' });
++    query = query.eq('product_id', product);
++  }
++  if (type) {
++    if (!TYPES.includes(type)) return json(res, 400, { error: 'Tipo inválido.' });
++    query = query.eq('movement_type', type);
++  }
++  for (const [name, op] of [['from', 'gte'], ['to', 'lt']]) {
++    const value = params.get(name);
++    if (!value) continue;
++    const date = new Date(value);
++    if (Number.isNaN(date.getTime())) return json(res, 400, { error: 'Período inválido.' });
++    query = query[op]('created_at', date.toISOString());
++  }
++  const page = Math.min(Math.max(parseInt(params.get('page'), 10) || 1, 1), 10000);
++  const { data, error, count } = await query.order('created_at', { ascending: false }).order('id')
++    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
++  if (error && error.code !== 'PGRST103') fail(error, 'listar historico');
++  return json(res, 200, { movements: data || [], total: count || 0, page, pageSize: PAGE_SIZE });
++}
++
++async function move(res, storeId, userId, body) {
++  const { type, productId, requestId } = body;
++  if (!TYPES.includes(type) || !isUuid(productId) || !isUuid(requestId)) {
++    return json(res, 400, { error: 'Selecione o produto e preencha o formulário.' });
++  }
++
++  const quantity = parseField('stock_qty', body.quantity ?? '');
++  if (quantity.error) return json(res, 400, { error: `Quantidade: ${quantity.error}.` });
++  if (type !== 'adjustment' && quantity.value === 0) {
++    return json(res, 400, { error: 'A quantidade deve ser maior que zero.' });
++  }
++
++  const detail = typeof body.detail === 'string' ? body.detail.trim() : '';
++  let reason = detail;
++  if (type === 'exit') {
++    if (!EXIT_REASONS.includes(body.reason)) return json(res, 400, { error: 'Escolha o motivo da saída.' });
++    reason = detail ? `${body.reason}: ${detail}` : body.reason;
++  }
++  if (type === 'adjustment' && !reason) return json(res, 400, { error: 'Informe a justificativa do ajuste.' });
++  if (reason.length > 200) return json(res, 400, { error: 'Texto longo demais (máximo de 200 caracteres).' });
++
++  let expected = null;
++  if (type === 'adjustment') {
++    expected = Number(body.expected);
++    if (body.expected === null || body.expected === '' || !Number.isFinite(expected)) {
++      return json(res, 400, { error: 'Selecione o produto novamente.' });
++    }
++  }
++
++  // Partida e usuario vem da sessao, nunca do corpo do pedido.
++  const { data, error } = await db().rpc('register_stock_movement', {
++    p_supermarket: storeId, p_user: userId, p_product: productId, p_type: type,
++    p_quantity: quantity.value, p_reason: reason || null, p_expected: expected, p_request: requestId
++  });
++  if (error) {
++    const known = ERRORS[error.message] || (error.code === '23505' && ERRORS.REQUISICAO_REPETIDA);
++    if (known) return json(res, known[0], { error: known[1] });
++    fail(error, 'movimentar');
++  }
++  return json(res, 200, { movement: data });
++}
++
+ module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'GET')) return;
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Método não permitido.' });
++  }
+ 
+   try {
+     const user = await getSessionUser(req);
+@@ -37,15 +144,27 @@ module.exports = async function handler(req, res) {
+     }
+     const storeId = current.supermarket.id;
+ 
++    let body = {};
++    if (req.method === 'POST') {
++      try {
++        body = await readJson(req);
++      } catch (err) {
++        return json(res, 400, { error: 'Dados inválidos.' });
++      }
++    }
+     const params = new URL(req.url, 'http://local').searchParams;
+-    if (params.get('supermarketId') !== storeId) {
++    const asked = req.method === 'GET' ? params.get('supermarketId') : body.supermarketId;
++    if (asked !== storeId) {
+       return json(res, 409, { error: 'O supermercado selecionado mudou em outra aba. Atualize a página.' });
+     }
++    if (req.method === 'POST') return await move(res, storeId, user.id, body);
++    if (params.get('view') === 'products') return await pickProducts(res, storeId, params);
++    if (params.get('view') === 'history') return await history(res, storeId, params);
+ 
+     let query = db().from('products').select(FIELDS, { count: 'exact' }).eq('supermarket_id', storeId);
+     // search_text reune nome, codigo de barras e codigo interno.
+     const q = plain(params.get('q') || '').trim().slice(0, 80);
+-    if (q) query = query.ilike('search_text', `%${q.replace(/[\\%_]/g, '\\$&')}%`);
++    if (q) query = query.ilike('search_text', `%${escapeLike(q)}%`);
+ 
+     const page = Math.min(Math.max(parseInt(params.get('page'), 10) || 1, 1), 10000);
+     const list = await query.order('name').order('id')
+@@ -62,6 +181,6 @@ module.exports = async function handler(req, res) {
+     });
+   } catch (err) {
+     console.error('[stock]', err.message);
+-    return json(res, 500, { error: 'Falha interna ao consultar o estoque. Confira se o sql/006 foi executado.' });
++    return json(res, 500, { error: 'Falha interna no estoque. Confira se o sql/006 e o sql/007 foram executados.' });
+   }
+ };
+diff --git a/package.json b/package.json
+index bca6679..47c99b3 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/estoque.html b/public/estoque.html
+index 4aac4c1..494f6a6 100644
+--- a/public/estoque.html
++++ b/public/estoque.html
+@@ -15,6 +15,12 @@
+     <div id="content" hidden>
+       <div class="page-head">
+         <div><h1>Estoque</h1><p class="meta">Saldos dos produtos deste supermercado.</p></div>
++        <div class="head-actions">
++          <button type="button" data-move="entry">Entrada</button>
++          <button type="button" data-move="exit">Saída</button>
++          <button type="button" data-move="adjustment">Ajuste</button>
++          <a class="btn" href="/historico.html">Histórico</a>
++        </div>
+       </div>
+       <section class="stats" aria-label="Resumo do estoque">
+         <article class="stat"><span class="stat-label">Total de produtos</span><strong id="s-total">-</strong></article>
+@@ -35,8 +41,29 @@
+       <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
+     </div>
+   </main>
++  <dialog id="m-dialog" class="dialog">
++    <form id="m-form" novalidate>
++      <h2 id="m-title">Movimentação</h2>
++      <div class="field"><label for="m-search">Buscar produto</label><input id="m-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
++      <div class="field"><label for="m-product">Produto *</label><select id="m-product"></select></div>
++      <p id="m-balance" class="meta" role="status"></p>
++      <div class="field"><label for="m-quantity" id="m-quantity-label">Quantidade *</label><input id="m-quantity" inputmode="decimal" autocomplete="off"></div>
++      <p id="m-difference" class="meta" role="status"></p>
++      <div class="field" id="m-reason-field"><label for="m-reason">Motivo *</label><select id="m-reason">
++        <option value="">Escolha o motivo</option><option>Venda ou retirada</option><option>Perda</option><option>Avaria</option><option>Consumo interno</option><option>Outros</option>
++      </select></div>
++      <div class="field"><label for="m-detail" id="m-detail-label">Observação</label><input id="m-detail" maxlength="160" autocomplete="off"></div>
++      <p id="m-message" class="message" role="alert" hidden></p>
++      <div class="dialog-actions">
++        <button class="ghost" type="button" id="m-cancel" data-dismiss>Fechar</button>
++        <button type="submit" id="m-save">Registrar</button>
++      </div>
++    </form>
++  </dialog>
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
+   <script src="/estoque.js"></script>
++  <script src="/seletor-produto.js"></script>
++  <script src="/movimentar.js"></script>
+ </body>
+ </html>
+diff --git a/public/historico.html b/public/historico.html
+new file mode 100644
+index 0000000..61bef50
+--- /dev/null
++++ b/public/historico.html
+@@ -0,0 +1,39 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <title>Histórico de estoque - Supermercado Simulator</title>
++  <link rel="stylesheet" href="/style.css">
++</head>
++<body class="shell">
++  <main class="page">
++    <p id="loading" class="meta" role="status">Carregando...</p>
++    <p id="message" class="message" role="alert" hidden></p>
++    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <div id="content" hidden>
++      <div class="page-head">
++        <div><h1>Histórico de estoque</h1><p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p></div>
++      </div>
++      <div class="row">
++        <div class="field"><label for="h-search">Buscar produto</label><input id="h-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
++        <div class="field"><label for="h-product">Produto</label><select id="h-product"></select></div>
++        <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
++        <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
++        <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
++      </div>
++      <div class="table-wrap"><table class="users-table">
++        <thead><tr><th>Data e hora</th><th>Produto</th><th>Tipo</th><th class="num">Quantidade</th><th class="num">Saldo anterior</th><th class="num">Saldo posterior</th><th>Motivo ou observação</th><th>Usuário</th></tr></thead>
++        <tbody id="rows"></tbody>
++      </table></div>
++      <p id="empty" class="empty" hidden></p>
++      <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
++    </div>
++  </main>
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/seletor-produto.js"></script>
++  <script src="/historico.js"></script>
++</body>
++</html>
+diff --git a/public/historico.js b/public/historico.js
+new file mode 100644
+index 0000000..8e188c0
+--- /dev/null
++++ b/public/historico.js
+@@ -0,0 +1,81 @@
++'use strict';
++
++const amount = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
++const TYPE = { entry: ['Entrada', 'active'], exit: ['Saída', 'paused'], adjustment: ['Ajuste', 'pending'] };
++
++let store = null;
++let page = 1;
++let request = 0;
++
++const picker = productPicker($('h-search'), $('h-product'), { all: true, first: 'Todos os produtos' });
++
++function element(tag, text, className) {
++  const el = document.createElement(tag);
++  if (text !== undefined) el.textContent = text;
++  if (className) el.className = className;
++  return el;
++}
++
++function row(m) {
++  const [label, style] = TYPE[m.movement_type];
++  const type = element('td');
++  type.append(element('span', label, `badge ${style}`));
++  const unit = m.product.unit;
++  const signed = `${Number(m.quantity) > 0 ? '+' : ''}${amount.format(m.quantity)} ${unit}`;
++  const product = element('td', m.product.name, 'strong');
++  product.append(element('div', m.product.barcode, 'tag'));
++
++  const tr = element('tr');
++  tr.append(element('td', new Date(m.created_at).toLocaleString('pt-BR')), product, type,
++    element('td', signed, 'num'),
++    element('td', `${amount.format(m.qty_before)} ${unit}`, 'num'),
++    element('td', `${amount.format(m.qty_after)} ${unit}`, 'num'),
++    element('td', m.reason || '-'), element('td', m.created_by_name || '-'));
++  return tr;
++}
++
++// Inicio do dia no fuso do navegador; "ate" inclui o dia inteiro.
++function day(value, add) {
++  if (!value) return '';
++  const date = new Date(`${value}T00:00:00`);
++  date.setDate(date.getDate() + add);
++  return date.toISOString();
++}
++
++async function load() {
++  const current = ++request;
++  const from = $('h-from').value;
++  const to = $('h-to').value;
++  if (from && to && from > to) throw new Error('A data inicial é posterior à data final.');
++
++  const params = new URLSearchParams({ supermarketId: store.id, view: 'history', page,
++    product: $('h-product').value, type: $('h-type').value, from: day(from, 0), to: day(to, 1) });
++  const data = await api(`/api/stock?${params}`);
++  if (current !== request) return;
++
++  const last = Math.max(1, Math.ceil(data.total / data.pageSize));
++  if (page > last) { page = last; return load(); }
++
++  showMessage('');
++  $('rows').replaceChildren(...data.movements.map(row));
++  $('empty').hidden = data.total > 0;
++  $('empty').textContent = $('h-product').value || $('h-type').value || from || to
++    ? 'Nenhuma movimentação nesse filtro.' : 'Nenhuma movimentação registrada.';
++  $('count').textContent = `${data.total} movimentação(ões) - página ${page} de ${last}`;
++  $('prev').disabled = page <= 1;
++  $('next').disabled = page >= last;
++}
++
++function reload() {
++  load().catch((err) => showMessage(err.message));
++}
++
++for (const id of ['h-product', 'h-type', 'h-from', 'h-to']) {
++  $(id).addEventListener('change', () => { page = 1; reload(); });
++}
++$('prev').addEventListener('click', () => { page -= 1; reload(); });
++$('next').addEventListener('click', () => { page += 1; reload(); });
++
++const start = () => openStorePage(async (sm) => { store = sm; await picker.load(); await load(); });
++$('retry').addEventListener('click', start);
++start();
+diff --git a/public/movimentar.js b/public/movimentar.js
+new file mode 100644
+index 0000000..4a8a53f
+--- /dev/null
++++ b/public/movimentar.js
+@@ -0,0 +1,78 @@
++'use strict';
++
++// Formularios de entrada, saida e ajuste. Usa store, amount e load de estoque.js.
++const MOVES = {
++  entry: { title: 'Entrada de mercadoria', quantity: 'Quantidade recebida *', detail: 'Observação (opcional)', done: 'Entrada registrada.' },
++  exit: { title: 'Saída de estoque', quantity: 'Quantidade retirada *', detail: 'Detalhes (opcional)', done: 'Saída registrada.' },
++  adjustment: { title: 'Ajuste de estoque', quantity: 'Quantidade física real *', detail: 'Justificativa *', done: 'Ajuste registrado.' }
++};
++
++const picker = productPicker($('m-search'), $('m-product'), { first: 'Escolha o produto' });
++let moveType = 'entry';
++let requestId = '';
++let saving = false;
++
++function preview() {
++  const p = picker.selected();
++  $('m-balance').textContent = p ? `Saldo atual: ${amount.format(p.stock_qty)} ${p.unit}` : '';
++  // Apenas uma previa: o calculo que vale e o do banco.
++  const typed = $('m-quantity').value.trim();
++  const real = Number(typed.replace(',', '.'));
++  const show = moveType === 'adjustment' && p && typed && Number.isFinite(real);
++  const diff = show ? Math.round((real - Number(p.stock_qty)) * 1000) / 1000 : 0;
++  $('m-difference').textContent = show ? `Diferença: ${diff > 0 ? '+' : ''}${amount.format(diff)} ${p.unit}` : '';
++}
++
++async function openMove(type) {
++  showMessage('');
++  showMessage('', false, $('m-message'));
++  moveType = type;
++  requestId = crypto.randomUUID();
++  $('m-form').reset();
++  $('m-product').replaceChildren();
++  $('m-title').textContent = MOVES[type].title;
++  $('m-quantity-label').textContent = MOVES[type].quantity;
++  $('m-detail-label').textContent = MOVES[type].detail;
++  $('m-reason-field').hidden = type !== 'exit';
++  try {
++    await picker.load();
++  } catch (err) {
++    return showMessage(err.message);
++  }
++  preview();
++  if (!$('m-dialog').open) $('m-dialog').showModal();
++}
++
++for (const button of document.querySelectorAll('[data-move]')) {
++  button.addEventListener('click', () => openMove(button.dataset.move));
++}
++$('m-product').addEventListener('change', preview);
++$('m-product').addEventListener('refresh', preview);
++$('m-quantity').addEventListener('input', preview);
++$('m-cancel').addEventListener('click', () => $('m-dialog').close());
++
++$('m-form').addEventListener('submit', async (event) => {
++  event.preventDefault();
++  if (saving) return;
++  const product = picker.selected();
++  if (!product) return showMessage('Selecione o produto.', false, $('m-message'));
++  saving = true;
++  $('m-save').disabled = true;
++  showMessage('', false, $('m-message'));
++  const type = moveType;
++  try {
++    await api('/api/stock', {
++      supermarketId: store.id, productId: product.id, type, requestId,
++      quantity: $('m-quantity').value, reason: $('m-reason').value, detail: $('m-detail').value,
++      expected: product.stock_qty
++    });
++    $('m-dialog').close();
++    await load().catch(() => {});
++    showMessage(MOVES[type].done, true);
++  } catch (err) {
++    showMessage(err.message, false, $('m-dialog').open ? $('m-message') : $('message'));
++    await picker.load().catch(() => {}); // mostra o saldo atualizado
++  }
++  saving = false;
++  $('m-save').disabled = false;
++});
+diff --git a/public/produtos.js b/public/produtos.js
+index 58a912d..434b027 100644
+--- a/public/produtos.js
++++ b/public/produtos.js
+@@ -78,7 +78,7 @@ function setMode(editing) {
+   $('toggle').hidden = !product;
+   $('title').textContent = !product ? 'Novo produto' : editing ? 'Editar produto' : 'Produto';
+   $('subtitle').textContent = product && editing
+-    ? 'O estoque não é editado aqui: ele mudará pelas movimentações (próxima etapa).' : '';
++    ? 'O estoque não é editado aqui: use Entrada, Saída ou Ajuste na tela Estoque.' : '';
+   document.querySelector('label[for=f-stock_qty]').textContent = product ? 'Estoque atual' : 'Quantidade inicial';
+ }
+ 
+diff --git a/public/seletor-produto.js b/public/seletor-produto.js
+new file mode 100644
+index 0000000..2da6d49
+--- /dev/null
++++ b/public/seletor-produto.js
+@@ -0,0 +1,33 @@
++'use strict';
++
++// Busca + lista de produtos, usada nos formularios e no filtro do historico.
++function productPicker(search, select, { all, first }) {
++  let found = new Map();
++  let request = 0;
++  let timer = null;
++
++  async function load() {
++    const current = ++request;
++    const chosen = select.value;
++    const kept = found.get(chosen);
++    const params = new URLSearchParams({ supermarketId: store.id, view: 'products', q: search.value });
++    if (all) params.set('all', '1');
++    const { products } = await api(`/api/stock?${params}`);
++    if (current !== request) return;
++
++    // No filtro do historico, a escolha nao some quando a busca muda.
++    const list = all && kept && !products.some((p) => p.id === chosen) ? [kept, ...products] : products;
++    found = new Map(list.map((p) => [p.id, p]));
++    select.replaceChildren(new Option(list.length ? first : 'Nenhum produto encontrado', ''),
++      ...list.map((p) => new Option(`${p.name} - ${p.barcode}${p.active ? '' : ' (inativo)'}`, p.id)));
++    select.value = found.has(chosen) ? chosen : '';
++    select.dispatchEvent(new Event('refresh'));
++  }
++
++  search.addEventListener('input', () => {
++    clearTimeout(timer);
++    timer = setTimeout(() => load().catch((err) => showMessage(err.message)), 300);
++  });
++
++  return { load, selected: () => found.get(select.value) || null };
++}
+diff --git a/public/shell.js b/public/shell.js
+index b2d4ae6..1ea4b80 100644
+--- a/public/shell.js
++++ b/public/shell.js
+@@ -10,11 +10,12 @@ const Shell = (() => {
+   const PRODUCTS = '/produtos.html';
+   const IMPORT = '/importar.html';
+   const STOCK = '/estoque.html';
++  const HISTORY = '/historico.html';
+   const KEY = 'sms.nav';
+ 
+   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
+-    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque' };
+-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME };
++    [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque' };
++  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK };
+   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ 
+   const path = location.pathname;
+@@ -113,7 +114,7 @@ const Shell = (() => {
+         <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+         <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
+         <p class="side-title">Operação</p>
+-        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK)}>${icon('box')}Estoque</a>${soon('Compras')}
++        ${soon('PDV - Frente de caixa')}<a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
+         <p class="side-title">Gestão</p>
+         ${soon('Financeiro')}${soon('Relatórios')}
+       </nav>
+diff --git a/sql/007_movements.sql b/sql/007_movements.sql
+new file mode 100644
+index 0000000..c8ee645
+--- /dev/null
++++ b/sql/007_movements.sql
+@@ -0,0 +1,123 @@
++-- =============================================================
++-- Supermercado Simulator - Etapa 5B: Movimentacoes de estoque
++-- Requisito: sql/001 a 006 ja executados.
++-- Como executar: Supabase > SQL Editor > cole tudo > Run.
++-- Nao apaga nem altera dados. Pode rodar mais de uma vez.
++-- =============================================================
++begin;
++
++-- request_id: reenvio do mesmo formulario nao movimenta duas vezes.
++alter table public.stock_movements add column if not exists request_id uuid;
++alter table public.stock_movements add column if not exists created_by_name text;
++create unique index if not exists stock_movements_request_key
++  on public.stock_movements (supermarket_id, request_id);
++
++-- Historico permanente. A unica mudanca aceita e a do proprio banco
++-- ao excluir um usuario (created_by vira null; o nome permanece).
++create or replace function public.stock_movements_immutable()
++returns trigger language plpgsql set search_path = '' as $$
++begin
++  if tg_op = 'UPDATE' then
++    if old.created_by is not null and new.created_by is null
++       and (to_jsonb(new) - 'created_by') = (to_jsonb(old) - 'created_by') then
++      return new;
++    end if;
++  end if;
++  raise exception 'HISTORICO_IMUTAVEL';
++end;
++$$;
++
++drop trigger if exists stock_movements_no_change on public.stock_movements;
++create trigger stock_movements_no_change before update or delete on public.stock_movements
++  for each row execute function public.stock_movements_immutable();
++drop trigger if exists stock_movements_no_truncate on public.stock_movements;
++create trigger stock_movements_no_truncate before truncate on public.stock_movements
++  for each statement execute function public.stock_movements_immutable();
++
++-- Unico caminho para movimentar. Saldo e historico na MESMA transacao,
++-- com o produto travado para operacoes simultaneas esperarem a vez.
++--   entry / exit : p_quantity = quantidade movimentada (> 0)
++--   adjustment   : p_quantity = quantidade fisica real (>= 0)
++--                  p_expected = saldo que o usuario viu na conferencia
++create or replace function public.register_stock_movement(
++  p_supermarket uuid, p_user uuid, p_product uuid, p_type text,
++  p_quantity numeric, p_reason text, p_expected numeric, p_request uuid)
++returns jsonb language plpgsql security definer set search_path = '' as $$
++declare
++  v_product public.products%rowtype;
++  v_row     public.stock_movements%rowtype;
++  v_reason  text := nullif(btrim(coalesce(p_reason, '')), '');
++  v_name    text;
++  v_delta   numeric;
++  v_after   numeric;
++begin
++  if p_type is null or p_type not in ('entry', 'exit', 'adjustment')
++     or p_request is null or p_quantity is null or p_quantity >= 1000000000
++     or p_quantity <> round(p_quantity, 3) then
++    raise exception 'DADOS_INVALIDOS';
++  end if;
++  if p_quantity < 0 or (p_type <> 'adjustment' and p_quantity = 0) then
++    raise exception 'QUANTIDADE_INVALIDA';
++  end if;
++  if p_type <> 'entry' and v_reason is null then raise exception 'MOTIVO_OBRIGATORIO'; end if;
++
++  perform 1 from public.supermarkets where id = p_supermarket and status = 'active' for share;
++  if not found then raise exception 'PARTIDA_INATIVA'; end if;
++
++  select username::text into v_name from public.users where id = p_user;
++  if not found then raise exception 'DADOS_INVALIDOS'; end if;
++
++  select * into v_product from public.products
++   where id = p_product and supermarket_id = p_supermarket for update;
++  if not found then raise exception 'PRODUTO_NAO_ENCONTRADO'; end if;
++
++  select * into v_row from public.stock_movements
++   where supermarket_id = p_supermarket and request_id = p_request;
++  if found then
++    if v_row.product_id <> p_product or v_row.movement_type <> p_type
++       or v_row.reason is distinct from v_reason
++       or (case when p_type = 'adjustment' then v_row.qty_after else abs(v_row.quantity) end) <> p_quantity then
++      raise exception 'REQUISICAO_REPETIDA';
++    end if;
++    return to_jsonb(v_row);
++  end if;
++
++  if not v_product.active then raise exception 'PRODUTO_INATIVO'; end if;
++
++  if p_type = 'adjustment' then
++    if p_expected is null or p_expected <> v_product.stock_qty then raise exception 'SALDO_MUDOU'; end if;
++    v_delta := p_quantity - v_product.stock_qty;
++    if v_delta = 0 then raise exception 'SEM_DIFERENCA'; end if;
++  elsif p_type = 'entry' then
++    v_delta := p_quantity;
++  else
++    v_delta := -p_quantity;
++  end if;
++
++  v_after := v_product.stock_qty + v_delta;
++  if v_after < 0 then raise exception 'ESTOQUE_INSUFICIENTE'; end if;
++  if v_after >= 1000000000 then raise exception 'LIMITE_EXCEDIDO'; end if;
++
++  update public.products set stock_qty = v_after
++   where id = p_product and supermarket_id = p_supermarket;
++
++  insert into public.stock_movements (supermarket_id, product_id, movement_type, quantity,
++    qty_before, qty_after, reason, created_by, created_by_name, created_at, request_id)
++  values (p_supermarket, p_product, p_type, v_delta, v_product.stock_qty, v_after,
++    v_reason, p_user, v_name, clock_timestamp(), p_request)
++  returning * into v_row;
++
++  return to_jsonb(v_row);
++end;
++$$;
++
++-- O backend so inclui historico pela funcao acima.
++revoke insert, update, delete on table public.stock_movements from service_role;
++revoke all on function public.register_stock_movement(uuid, uuid, uuid, text, numeric, text, numeric, uuid)
++  from public, anon, authenticated;
++grant execute on function public.register_stock_movement(uuid, uuid, uuid, text, numeric, text, numeric, uuid)
++  to service_role;
++
++commit;
++
++notify pgrst, 'reload schema';
+diff --git a/sql/tests/007_verificacao.sql b/sql/tests/007_verificacao.sql
+new file mode 100644
+index 0000000..4b98e4c
+--- /dev/null
++++ b/sql/tests/007_verificacao.sql
+@@ -0,0 +1,102 @@
++-- =============================================================
++-- Teste das regras de movimentacao. Rode no SQL Editor apos o 007.
++-- NADA e gravado: o bloco termina com um erro proposital, que desfaz
++-- tudo. O resultado esperado e a mensagem:
++--     SUCESSO_5B: todos os testes passaram
++-- Qualquer outra mensagem indica falha.
++-- =============================================================
++do $$
++declare
++  u uuid; a uuid; b uuid; p uuid; other uuid; off_id uuid;
++  req uuid := gen_random_uuid();
++  qty numeric; n integer; r jsonb;
++begin
++  select id into u from public.users limit 1;
++  if u is null then raise exception 'FALHOU: nenhum usuario cadastrado'; end if;
++
++  insert into public.supermarkets (slug, name, status)
++    values ('teste5b-' || substr(gen_random_uuid()::text, 1, 8), 'Teste 5B A', 'active') returning id into a;
++  insert into public.supermarkets (slug, name, status)
++    values ('teste5b-' || substr(gen_random_uuid()::text, 1, 8), 'Teste 5B B', 'active') returning id into b;
++  insert into public.products (supermarket_id, barcode, name, sale_price, stock_qty)
++    values (a, 'TESTE5B1', 'Produto teste', 1, 10) returning id into p;
++  insert into public.products (supermarket_id, barcode, name, sale_price, stock_qty)
++    values (b, 'TESTE5B2', 'Produto de outra partida', 1, 10) returning id into other;
++  insert into public.products (supermarket_id, barcode, name, sale_price, stock_qty, active)
++    values (a, 'TESTE5B3', 'Produto inativo', 1, 10, false) returning id into off_id;
++
++  -- Entrada (10 + 5 = 15) e reenvio sem duplicar
++  perform public.register_stock_movement(a, u, p, 'entry', 5, null, null, req);
++  perform public.register_stock_movement(a, u, p, 'entry', 5, null, null, req);
++  select stock_qty into qty from public.products where id = p;
++  if qty <> 15 then raise exception 'FALHOU: entrada/reenvio, saldo %', qty; end if;
++
++  -- Saida (15 - 4 = 11)
++  perform public.register_stock_movement(a, u, p, 'exit', 4, 'Perda', null, gen_random_uuid());
++  select stock_qty into qty from public.products where id = p;
++  if qty <> 11 then raise exception 'FALHOU: saida, saldo %', qty; end if;
++
++  -- Estoque negativo
++  begin
++    perform public.register_stock_movement(a, u, p, 'exit', 12, 'Perda', null, gen_random_uuid());
++    raise exception 'FALHOU: aceitou estoque negativo';
++  exception when others then
++    if sqlerrm <> 'ESTOQUE_INSUFICIENTE' then raise; end if;
++  end;
++
++  -- Quantidade zero
++  begin
++    perform public.register_stock_movement(a, u, p, 'entry', 0, null, null, gen_random_uuid());
++    raise exception 'FALHOU: aceitou quantidade zero';
++  exception when others then
++    if sqlerrm <> 'QUANTIDADE_INVALIDA' then raise; end if;
++  end;
++
++  -- Ajuste com saldo desatualizado
++  begin
++    perform public.register_stock_movement(a, u, p, 'adjustment', 7, 'Contagem', 15, gen_random_uuid());
++    raise exception 'FALHOU: ajustou com saldo antigo';
++  exception when others then
++    if sqlerrm <> 'SALDO_MUDOU' then raise; end if;
++  end;
++
++  -- Ajuste (11 -> 7, diferenca -4)
++  r := public.register_stock_movement(a, u, p, 'adjustment', 7, 'Contagem', 11, gen_random_uuid());
++  select stock_qty into qty from public.products where id = p;
++  if qty <> 7 or (r->>'quantity')::numeric <> -4 then raise exception 'FALHOU: ajuste'; end if;
++
++  -- Produto de outra partida
++  begin
++    perform public.register_stock_movement(a, u, other, 'entry', 1, null, null, gen_random_uuid());
++    raise exception 'FALHOU: movimentou produto de outra partida';
++  exception when others then
++    if sqlerrm <> 'PRODUTO_NAO_ENCONTRADO' then raise; end if;
++  end;
++
++  -- Produto inativo
++  begin
++    perform public.register_stock_movement(a, u, off_id, 'entry', 1, null, null, gen_random_uuid());
++    raise exception 'FALHOU: movimentou produto inativo';
++  exception when others then
++    if sqlerrm <> 'PRODUTO_INATIVO' then raise; end if;
++  end;
++
++  -- Historico preservado e imutavel
++  select count(*) into n from public.stock_movements where supermarket_id = a;
++  if n <> 3 then raise exception 'FALHOU: historico com % linhas', n; end if;
++  begin
++    update public.stock_movements set reason = 'x' where supermarket_id = a;
++    raise exception 'FALHOU: historico editado';
++  exception when others then
++    if sqlerrm <> 'HISTORICO_IMUTAVEL' then raise; end if;
++  end;
++  begin
++    delete from public.stock_movements where supermarket_id = a;
++    raise exception 'FALHOU: historico excluido';
++  exception when others then
++    if sqlerrm <> 'HISTORICO_IMUTAVEL' then raise; end if;
++  end;
++
++  raise exception 'SUCESSO_5B: todos os testes passaram';
++end;
++$$;

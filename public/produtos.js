@@ -78,7 +78,7 @@ function setMode(editing) {
   $('toggle').hidden = !product;
   $('title').textContent = !product ? 'Novo produto' : editing ? 'Editar produto' : 'Produto';
   $('subtitle').textContent = product && editing
-    ? 'O estoque não é editado aqui: ele mudará pelas movimentações (próxima etapa).' : '';
+    ? 'O estoque não é editado aqui: use Entrada, Saída ou Ajuste na tela Estoque.' : '';
   document.querySelector('label[for=f-stock_qty]').textContent = product ? 'Estoque atual' : 'Quantidade inicial';
 }
 

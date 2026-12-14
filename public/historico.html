@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Histórico de estoque - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <main class="page">
+    <p id="loading" class="meta" role="status">Carregando...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div id="content" hidden>
+      <div class="page-head">
+        <div><h1>Histórico de estoque</h1><p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="h-search">Buscar produto</label><input id="h-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
+        <div class="field"><label for="h-product">Produto</label><select id="h-product"></select></div>
+        <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
+        <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
+        <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
+      </div>
+      <div class="table-wrap"><table class="users-table">
+        <thead><tr><th>Data e hora</th><th>Produto</th><th>Tipo</th><th class="num">Quantidade</th><th class="num">Saldo anterior</th><th class="num">Saldo posterior</th><th>Motivo ou observação</th><th>Usuário</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p id="empty" class="empty" hidden></p>
+      <div class="pager"><button id="prev" class="ghost small" type="button">Anterior</button><span id="count" class="meta"></span><button id="next" class="ghost small" type="button">Próxima</button></div>
+    </div>
+  </main>
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/seletor-produto.js"></script>
+  <script src="/historico.js"></script>
+</body>
+</html>
