@@ -177,6 +177,7 @@ function renderCart() {
   $('lines').replaceChildren(...lines.map(renderLine));
   $('cart-empty').hidden = lines.length > 0;
   $('clear').disabled = !lines.length;
+  $('pay').disabled = !lines.length || lines.some((line) => line.problem);
   $('count').textContent = `${lines.length} ${lines.length === 1 ? 'item' : 'itens'}`;
 }
 
@@ -255,6 +256,17 @@ $('start').addEventListener('click', async () => {
   await search().catch(showError);
 });
 
+function pay() {
+  if (busy || $('pdv-sale').hidden || $('pay').disabled) return;
+  location.assign('/pagamento.html');
+}
+
+$('pay').addEventListener('click', pay);
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'F2') return;
+  event.preventDefault();
+  pay();
+});
 $('refresh').addEventListener('click', refresh);
 $('clear').addEventListener('click', async () => {
   if (busy || !window.confirm('Limpar todos os itens do carrinho?')) return;
@@ -272,6 +284,9 @@ const start = () => openStorePage(async (sm) => {
   storageKey = `sms.pdv.${user.id}.${sm.id}`;
   $('pdv-store').textContent = sm.name;
   $('pdv-operator').textContent = user.username;
+
+  // Venda enviada sem resposta: conferir antes de mexer no carrinho.
+  if (sessionStorage.getItem(`${storageKey}.pending`)) return location.replace('/pagamento.html');
 
   const saved = readSale();
   showSale(Boolean(saved));

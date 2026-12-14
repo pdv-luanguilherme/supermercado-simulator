@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Recebimento - Supermercado Simulator</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="shell">
+  <main class="page">
+    <p id="loading" class="meta" role="status">Carregando...</p>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <div id="content" hidden>
+
+      <section id="checkout" class="pay" hidden>
+        <p class="meta">Pagamento simulado. Nenhuma cobrança real é feita.</p>
+        <div class="pay-total"><span>Total da compra</span><output id="total"></output></div>
+        <button id="toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="summary"></button>
+        <ul id="summary" class="pay-list" hidden></ul>
+
+        <form id="form" novalidate autocomplete="off">
+          <fieldset id="fields">
+            <legend>Forma de pagamento</legend>
+            <div class="pay-methods" id="methods">
+              <button type="button" class="ghost" data-method="cash" aria-pressed="true">Dinheiro</button>
+              <button type="button" class="ghost" data-method="pix" aria-pressed="false">PIX</button>
+              <button type="button" class="ghost" data-method="debit" aria-pressed="false">Débito</button>
+              <button type="button" class="ghost" data-method="credit" aria-pressed="false">Crédito</button>
+            </div>
+            <div id="cash-box">
+              <label for="cash">Valor recebido em dinheiro</label>
+              <input id="cash" inputmode="decimal" placeholder="0,00">
+            </div>
+            <div id="electronic" class="pay-sim" hidden>
+              <strong id="sim-title"></strong>
+              <label for="value">Valor nesta forma</label>
+              <input id="value" inputmode="decimal">
+              <div class="head-actions">
+                <button type="button" id="approve"></button>
+                <button type="button" class="ghost danger" id="decline">Simular recusa</button>
+              </div>
+            </div>
+            <p id="result" class="message" role="status" hidden></p>
+            <ul id="payments" class="pay-list" hidden></ul>
+          </fieldset>
+
+          <div class="pay-balance" role="status">
+            <span id="received"></span>
+            <strong id="balance"></strong>
+          </div>
+          <p id="pay-message" class="message" role="alert" hidden></p>
+          <div class="pay-actions">
+            <button type="button" class="ghost" id="cancel">Cancelar e voltar ao PDV</button>
+            <button type="button" class="ghost danger" id="discard" hidden>Descartar tentativa</button>
+            <button type="submit" id="finish">Concluir venda (F2)</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="done" class="pay" hidden>
+        <div class="pay-done">
+          <span aria-hidden="true">✓</span>
+          <h1 id="done-title" tabindex="-1">Venda concluída</h1>
+          <output id="done-total"></output>
+        </div>
+        <dl id="done-data" class="pay-data"></dl>
+        <button id="details-toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="details">Ver detalhes da venda</button>
+        <ul id="details" class="pay-list" hidden></ul>
+        <div class="pay-actions">
+          <button type="button" class="ghost" id="to-pdv">Voltar ao PDV</button>
+          <button type="button" id="new-sale">Nova venda</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/pagamento.js"></script>
+</body>
+</html>

@@ -12,12 +12,13 @@ const Shell = (() => {
   const STOCK = '/estoque.html';
   const HISTORY = '/historico.html';
   const PDV = '/pdv.html';
+  const PAY = '/pagamento.html';
   const KEY = 'sms.nav';
 
   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
     [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque',
-    [PDV]: 'PDV - Frente de caixa' };
-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK, [PDV]: HOME };
+    [PDV]: 'PDV - Frente de caixa', [PAY]: 'Recebimento' };
+  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV };
   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 
   const path = location.pathname;
@@ -120,7 +121,7 @@ const Shell = (() => {
         <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
         <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
         <p class="side-title">Operação</p>
-        <a href="${PDV}" id="nav-pdv"${current(PDV)}>${icon('box')}PDV - Frente de caixa</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
+        <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('box')}PDV - Frente de caixa</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
         <p class="side-title">Gestão</p>
         ${soon('Financeiro')}${soon('Relatórios')}
       </nav>

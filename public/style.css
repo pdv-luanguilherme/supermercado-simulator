@@ -222,3 +222,31 @@ input[type=file]{padding:8px}
 .pdv[aria-busy=true] .pdv-total output{opacity:.55}
 @media (min-width:1181px){.pdv-total{position:sticky;bottom:8px}}
 @media (max-width:1180px){.pdv{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------- Recebimento ---------- */
+.pdv-pay{width:100%;margin-top:12px;min-height:52px;font-size:1.1rem}
+.pay{max-width:620px;margin:0 auto}
+.pay fieldset{border:0;padding:0;margin:18px 0 0;min-width:0}
+.pay legend{font-weight:600;margin-bottom:8px}
+.pay-total{display:flex;flex-direction:column;align-items:center;padding:18px;margin-bottom:12px;background:var(--mata);color:#fff;border-radius:var(--r);border-top:8px solid var(--p,var(--verde))}
+.pay-total output,.pay-done output{font:700 clamp(2.2rem,8vw,3.2rem) var(--titulo);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pay-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:16px}
+.pay-methods button{min-height:56px}
+.pay-methods button[aria-pressed=true]{background:var(--folha);border:2px solid var(--verde);color:var(--mata)}
+.pay input{font-size:1.4rem;min-height:54px;font-variant-numeric:tabular-nums}
+.pay-sim{border:2px dashed var(--linha);border-radius:var(--r);padding:14px;margin-bottom:14px;background:var(--branco)}
+.pay-sim strong{display:block;margin-bottom:10px}
+.pay-list{list-style:none;margin:10px 0;padding:0;background:var(--branco);border:1px solid var(--linha);border-radius:var(--r)}
+.pay-list li{display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid var(--linha)}
+.pay-list li:last-child{border-bottom:0}
+.pay-list li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.pay-balance{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;padding:12px 0}
+.pay-balance strong{margin-left:auto;font:700 1.8rem var(--titulo)}
+.pay-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.pay-actions button{flex:1 1 180px;min-height:52px}
+.pay-done{text-align:center;padding:8px 0 16px}
+.pay-done>span{display:inline-flex;align-items:center;justify-content:center;width:88px;height:88px;border-radius:50%;background:var(--folha);color:var(--verde);font-size:3rem;margin-bottom:10px}
+.pay-done output{display:block}
+.pay-data{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 14px}
+.pay-data dt{color:var(--cinza)}
+.pay-data dd{margin:0;text-align:right;overflow-wrap:anywhere}

@@ -30,7 +30,7 @@ async function api(url, body) {
   } else if (res.status === 403 && data.reason) {
     leave(`/supermercados.html?aviso=${encodeURIComponent(data.reason)}`);
   }
-  if (!res.ok) throw new Error(data.error || 'Falha na operação.');
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Falha na operação.'), { status: res.status });
   return data;
 }
 
