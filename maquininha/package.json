@@ -1,0 +1,16 @@
+{
+  "name": "maquininha-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Maquininha Simulator - terminal de pagamento simulado",
+  "scripts": {
+    "dev": "node server.js",
+    "check": "node --check server.js && node --check api/terminal.js && node --check lib/db.js && node --check lib/http.js && node --check lib/terminals.js && node --check lib/payments.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  }
+}

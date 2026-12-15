@@ -12,3 +12,7 @@ server.js
 .git
 .freebuff/
 node_modules/
+
+# Maquininha Simulator: aplicacao independente, com repositorio proprio.
+# Fica fora deste deploy para nao servir api/ e lib/ como arquivo estatico.
+maquininha/

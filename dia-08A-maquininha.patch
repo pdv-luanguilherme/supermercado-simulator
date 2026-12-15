@@ -1,0 +1,2441 @@
+diff --git a/.vercelignore b/.vercelignore
+index 03cf792..fb18bfe 100644
+--- a/.vercelignore
++++ b/.vercelignore
+@@ -12,3 +12,7 @@ server.js
+ .git
+ .freebuff/
+ node_modules/
++
++# Maquininha Simulator: aplicacao independente, com repositorio proprio.
++# Fica fora deste deploy para nao servir api/ e lib/ como arquivo estatico.
++maquininha/
+diff --git a/maquininha/.env.example b/maquininha/.env.example
+new file mode 100644
+index 0000000..c613b69
+--- /dev/null
++++ b/maquininha/.env.example
+@@ -0,0 +1,13 @@
++[TEMPLATE]
++# Modelo das variaveis de ambiente da maquininha. NAO coloque valores reais aqui.
++# Copie para .env.local (local) e cadastre os mesmos nomes na Vercel
++# (Project > Settings > Environment Variables).
++#
++# E o MESMO projeto Supabase do Supermercado Simulator.
++
++# URL do projeto Supabase
++SUPABASE_URL=https://SEU-PROJETO.supabase.co
++
++# Chave SECRETA do Supabase (sb_secret_...), so no servidor.
++# A chave publicavel (sb_publishable_...) nao serve: o RLS bloqueia as tabelas.
++SUPABASE_SECRET_KEY=sb_secret_SUA_CHAVE_SECRETA
+diff --git a/maquininha/.gitignore b/maquininha/.gitignore
+new file mode 100644
+index 0000000..e8ebccc
+--- /dev/null
++++ b/maquininha/.gitignore
+@@ -0,0 +1,7 @@
++node_modules/
++.env
++.env.*
++!.env.example
++.vercel/
++.DS_Store
++npm-debug.log*
+diff --git a/maquininha/.vercelignore b/maquininha/.vercelignore
+new file mode 100644
+index 0000000..985acf6
+--- /dev/null
++++ b/maquininha/.vercelignore
+@@ -0,0 +1,16 @@
++# Arquivos que NAO vao para a Vercel.
++# O server.js e o servidor de desenvolvimento local. Se ele subir,
++# a Vercel o trata como entrada da aplicacao e o executa como funcao.
++server.js
++
++# Segredos locais
++.env
++.env.*
++.env.local
++
++# Metadados locais
++.git
++node_modules/
++
++# O SQL e aplicado no Supabase, nao e servido como arquivo.
++sql/
+diff --git a/maquininha/README.md b/maquininha/README.md
+new file mode 100644
+index 0000000..a924569
+--- /dev/null
++++ b/maquininha/README.md
+@@ -0,0 +1,188 @@
++# Maquininha Simulator
++
++Terminal de pagamento simulado. Aplicacao independente, preparada para ser
++transferida inteira para o repositorio `pdv-luanguilherme/maquininha-simulator`.
++
++Nenhum pagamento real e feito. Nenhum dado real de cartao e lido ou guardado.
++
++## O que a maquininha faz
++
++- Tela inicial com o nome do supermercado e da maquininha.
++- Entrada de valor com teclado numerico grande.
++- Credito e debito.
++- Simulacao de aproximacao (contactless) e de insercao (chip).
++- Senha ficticia de 4 digitos.
++- Processamento com espera.
++- Aprovacao e recusa simuladas.
++- Cancelamento em qualquer etapa antes do processamento.
++- Comprovante na tela, com impressao.
++- Historico das ultimas cobrancas daquele aparelho.
++
++## Estrutura
++
++```
++maquininha/
++  api/terminal.js        uma unica funcao serverless (todas as acoes)
++  lib/db.js              conexao com o Supabase (chave secreta, so no servidor)
++  lib/http.js            resposta JSON e leitura do corpo
++  lib/terminals.js       credencial do aparelho, vinculacao e revogacao
++  lib/payments.js        cobrancas simuladas e historico
++  public/index.html      tela do terminal
++  public/app.js          fluxo das telas
++  public/style.css       identidade visual propria
++  public/favicon.svg     icone
++  sql/010_maquininha.sql tabelas e funcoes no Supabase
++  server.js              servidor local de desenvolvimento
++  package.json           dependencias e script de verificacao
++  vercel.json            configuracao da Vercel
++  .env.example           modelo das variaveis de ambiente
++```
++
++Nada aqui importa arquivos de `public/`, `lib/` ou `api/` do Supermercado
++Simulator. A unica coisa compartilhada e o projeto Supabase.
++
++## Como rodar local
++
++1. Aplique o SQL no mesmo projeto Supabase do supermercado:
++
++   ```
++   Supabase > SQL Editor > cole maquininha/sql/010_maquininha.sql > Run
++   ```
++
++2. Crie o `.env.local` a partir do `.env.example`:
++
++   ```
++   SUPABASE_URL=https://SEU-PROJETO.supabase.co
++   SUPABASE_SECRET_KEY=sb_secret_SUA_CHAVE_SECRETA
++   ```
++
++3. Instale e rode:
++
++   ```
++   cd maquininha
++   npm install
++   npm run dev
++   ```
++
++   Abra `http://127.0.0.1:3100`.
++
++4. Gere um codigo de vinculacao no SQL Editor:
++
++   ```sql
++   select public.create_terminal_code(
++     (select id from public.supermarkets where status = 'active' limit 1),
++     null,
++     10
++   );
++   ```
++
++   Digite o codigo de 6 digitos na tela "Conectar maquininha".
++
++## Vinculacao e credencial
++
++- O supermercado gera um **codigo temporario de 6 digitos** (10 minutos, uso unico).
++- A maquininha troca o codigo por um **token proprio** (32 bytes aleatorios).
++- O banco guarda somente o hash SHA-256 do codigo e do token.
++- Cada pedido leva `Authorization: Bearer <token>`. A partida vem do token,
++  nunca do corpo do pedido.
++- **O id da partida nao e credencial.** Sem token valido, nada e aceito.
++- Revogar: `select public.revoke_terminal('<id da maquininha>');` ou o botao
++  "Desconectar" no proprio aparelho. O token para de funcionar na hora.
++- Um QR Code pode abrir a tela ja com o codigo preenchido:
++  `https://SEU-DOMINIO/?pair=123456`. A geracao do QR no PDV fica para a etapa 08C.
++
++## Regras da simulacao
++
++O servidor decide o resultado. O navegador nao aprova nada.
++
++| Situacao | Resultado |
++| --- | --- |
++| Senha `0000` | Recusado: senha incorreta |
++| Valor acima de R$ 3.000,00 | Recusado: limite do cartao |
++| Valor com centavos `13` (ex.: R$ 10,13) | Recusado: regra fixa de teste |
++| Demais casos | 8% de recusa aleatoria do emissor |
++| Resto | Aprovado, com codigo de autorizacao de 6 digitos |
++
++Marca e final do cartao sao sorteados. Nada e lido de um cartao real.
++
++## API
++
++Uma unica funcao serverless: `api/terminal.js`.
++
++| Metodo | Rota | Corpo | Resposta |
++| --- | --- | --- | --- |
++| GET | `/api/terminal?action=health` | - | `{ ok: true }` |
++| POST | `/api/terminal?action=pair` | `{ code, label }` | `{ token, terminal }` |
++| GET | `/api/terminal?action=session` | - | `{ terminal, store }` |
++| POST | `/api/terminal?action=charge` | `{ requestId, amount, method, entry, installments, pin }` | `{ payment }` |
++| GET | `/api/terminal?action=charge&requestId=<uuid>` | - | `{ payment }` ou `{ payment: null }` |
++| GET | `/api/terminal?action=history&limit=20` | - | `{ payments: [...] }` |
++| POST | `/api/terminal?action=revoke` | `{}` | `{ ok: true, revoked }` |
++
++Todas as acoes, menos `health` e `pair`, exigem `Authorization: Bearer <token>`.
++
++`requestId` e a chave de reenvio: o mesmo pedido devolve o mesmo resultado e
++nunca duplica a cobranca.
++
++## Preparacao para a integracao futura com o PDV
++
++A estrutura ja preve o caminho, sem ligar o Frente de Caixa nesta etapa:
++
++1. O PDV gera o codigo com `public.create_terminal_code(...)` e mostra o codigo
++   ou o QR Code. A maquininha se conecta.
++2. O PDV envia o valor da venda para a maquininha (etapa 08C).
++3. A maquininha devolve o resultado. O PDV consulta
++   `GET /api/terminal?action=charge&requestId=<uuid>` e recebe
++   `{ payment: { status, authCode, amount, method, ... } }`.
++4. `terminal_payments.sale_id` e `terminal_payments.origin` (`terminal` ou `pdv`)
++   ficam reservados para amarrar a cobranca a venda. O resultado da cobranca e
++   imutavel: so esses dois campos podem ser preenchidos depois.
++
++Nada disso esta ligado ao PDV agora. O Supermercado Simulator nao foi alterado.
++
++## Banco de dados
++
++Mesmo projeto Supabase e mesmo banco PostgreSQL do Supermercado Simulator.
++Nenhum banco novo, nenhum projeto novo.
++
++Tabelas criadas por `sql/010_maquininha.sql`:
++
++- `public.terminals` - credencial de cada maquininha.
++- `public.terminal_pairing_codes` - codigos temporarios de vinculacao.
++- `public.terminal_payments` - cobrancas simuladas (historico).
++
++Funcoes: `create_terminal_code`, `revoke_terminal`, `list_terminals`.
++
++Todas as tabelas tem RLS ligado e acesso somente pela chave secreta
++(`service_role`). `anon` e `authenticated` nao leem nem gravam nada.
++
++## Vercel
++
++- Uma funcao serverless (`api/terminal.js`). Bem abaixo do limite do plano gratuito.
++- `vercel.json` com `framework: null`: a pasta `public/` e servida como esta.
++- Variaveis de ambiente: `SUPABASE_URL` e `SUPABASE_SECRET_KEY`.
++- `server.js` e o `sql/` ficam fora do deploy pelo `.vercelignore`.
++
++## Transferir para o repositorio independente
++
++O conteudo de `maquininha/` vira a raiz de `pdv-luanguilherme/maquininha-simulator`:
++
++```
++git subtree split --prefix=maquininha -b maquininha-only
++```
++
++Depois, no repositorio novo, `git push` dessa branch para `main`. Os caminhos
++relativos (`api/`, `lib/`, `public/`, `sql/`) continuam validos.
++
++Enquanto a maquininha mora dentro do repositorio do supermercado, a pasta
++`maquininha/` esta no `.vercelignore` da raiz. Assim o deploy do supermercado
++nao serve `api/` nem `lib/` da maquininha como arquivo estatico, e a contagem
++de funcoes serverless do supermercado continua em 7.
++
++## Limitacoes desta etapa
++
++- Sem integracao com o PDV (etapa 08C).
++- Sem leitura de cartao real, sem operadora, sem rede de adquirencia.
++- Sem limite de tentativas de codigo por IP no banco: o codigo vale 10 minutos,
++  serve uma vez e o servidor registra as falhas no log.
++- Sem parcelamento na tela: `installments` fica em 1 e a coluna ja existe.
+diff --git a/maquininha/api/terminal.js b/maquininha/api/terminal.js
+new file mode 100644
+index 0000000..a85da01
+--- /dev/null
++++ b/maquininha/api/terminal.js
+@@ -0,0 +1,115 @@
++'use strict';
++
++// Maquininha Simulator - API do terminal.
++// Uma unica funcao serverless para toda a aplicacao.
++//
++// POST /api/terminal?action=pair      { code, label }   vincula o aparelho
++// GET  /api/terminal?action=session                     dados do terminal e da partida
++// POST /api/terminal?action=charge    { requestId, amount, method, entry, installments, pin }
++// GET  /api/terminal?action=charge&requestId=<uuid>     resultado ja gravado
++// GET  /api/terminal?action=history[&limit]             ultimas cobrancas
++// POST /api/terminal?action=revoke                      revoga esta maquininha
++// GET  /api/terminal?action=health                      teste de vida
++//
++// O aparelho se identifica com Authorization: Bearer <token>.
++// A partida vem SEMPRE do token, nunca do corpo do pedido.
++
++const { json, readJson } = require('../lib/http');
++const terminals = require('../lib/terminals');
++const payments = require('../lib/payments');
++
++const ACTIONS = ['pair', 'session', 'charge', 'history', 'revoke', 'health'];
++
++function actionOf(req, params) {
++  const asked = params.get('action');
++  if (asked && ACTIONS.includes(asked)) return asked;
++
++  const pathname = new URL(req.url || '/', 'http://local').pathname;
++  const parts = pathname.split('/').filter(Boolean);
++  for (let i = parts.length - 1; i >= 0; i -= 1) {
++    if (ACTIONS.includes(parts[i])) return parts[i];
++  }
++  return '';
++}
++
++module.exports = async function handler(req, res) {
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Método não permitido.' });
++  }
++
++  const params = new URL(req.url || '/', 'http://local').searchParams;
++  const action = actionOf(req, params);
++
++  try {
++    if (action === 'health') {
++      return json(res, 200, { ok: true, app: 'maquininha-simulator', version: 1 });
++    }
++
++    if (action === 'pair') {
++      if (req.method !== 'POST') {
++        res.setHeader('Allow', 'POST');
++        return json(res, 405, { error: 'Método não permitido.' });
++      }
++      let body = {};
++      try {
++        body = await readJson(req, 4000);
++      } catch (err) {
++        return json(res, 400, { error: 'Dados inválidos.' });
++      }
++      const result = await terminals.pair(body.code, body.label);
++      if (result.error) return json(res, 400, { error: result.error });
++      return json(res, 201, result);
++    }
++
++    if (!action) return json(res, 404, { error: 'Rota não encontrada.' });
++
++    const auth = await terminals.authenticate(req);
++    if (!auth.terminal) return json(res, auth.status || 401, { error: auth.error });
++
++    const terminal = auth.terminal;
++
++    if (action === 'session') {
++      return json(res, 200, {
++        terminal: terminals.view(terminal, auth.store),
++        store: terminals.storeView(auth.store)
++      });
++    }
++
++    if (action === 'charge') {
++      if (req.method === 'GET') {
++        const payment = await payments.find(terminal, params.get('requestId'));
++        return json(res, 200, { payment });
++      }
++      let body = {};
++      try {
++        body = await readJson(req, 4000);
++      } catch (err) {
++        return json(res, 400, { error: 'Dados inválidos.' });
++      }
++      const result = await payments.charge(terminal, body);
++      if (result.error) return json(res, 400, { error: result.error });
++      return json(res, 200, result);
++    }
++
++    if (action === 'history') {
++      return json(res, 200, { payments: await payments.list(terminal, params.get('limit')) });
++    }
++
++    if (action === 'revoke') {
++      if (req.method !== 'POST') {
++        res.setHeader('Allow', 'POST');
++        return json(res, 405, { error: 'Método não permitido.' });
++      }
++      const revoked = await terminals.revoke(terminal.id);
++      return json(res, 200, { ok: true, revoked });
++    }
++
++    return json(res, 404, { error: 'Rota não encontrada.' });
++  } catch (err) {
++    console.error('[terminal]', err.message);
++    return json(res, 500, {
++      error: 'Falha interna. Nada foi cobrado. Confira se o sql/010 foi executado.'
++    });
++  }
++};
+diff --git a/maquininha/lib/db.js b/maquininha/lib/db.js
+new file mode 100644
+index 0000000..5872265
+--- /dev/null
++++ b/maquininha/lib/db.js
+@@ -0,0 +1,32 @@
++'use strict';
++
++// Conexao com o banco. Roda SOMENTE no servidor (api/ e lib/).
++// Usa a chave secreta, que ignora o RLS. Nada disso vai para o navegador.
++// E o mesmo projeto Supabase do Supermercado Simulator.
++
++const { createClient } = require('@supabase/supabase-js');
++
++let client = null;
++
++function db() {
++  if (client) return client;
++
++  const url = (process.env.SUPABASE_URL || '').trim();
++  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
++
++  if (!url || !key) {
++    throw new Error('Configure SUPABASE_URL e SUPABASE_SECRET_KEY no servidor.');
++  }
++
++  if (key.startsWith('sb_publishable_')) {
++    throw new Error('A chave publicavel nao pode ser usada no servidor. Use a chave secreta (sb_secret_...).');
++  }
++
++  client = createClient(url, key, {
++    auth: { persistSession: false, autoRefreshToken: false }
++  });
++
++  return client;
++}
++
++module.exports = { db };
+diff --git a/maquininha/lib/http.js b/maquininha/lib/http.js
+new file mode 100644
+index 0000000..cec0b2c
+--- /dev/null
++++ b/maquininha/lib/http.js
+@@ -0,0 +1,49 @@
++'use strict';
++
++// Ajuda com resposta JSON e leitura do corpo.
++
++function json(res, status, payload) {
++  res.statusCode = status;
++  res.setHeader('Content-Type', 'application/json; charset=utf-8');
++  res.setHeader('Cache-Control', 'no-store');
++  res.end(JSON.stringify(payload));
++}
++
++function parseBody(raw) {
++  try {
++    const value = JSON.parse(raw);
++    return value && typeof value === 'object' ? value : {};
++  } catch (err) {
++    throw new Error('JSON invalido.');
++  }
++}
++
++async function readJson(req, maxBytes = 10_000) {
++  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
++    return req.body;
++  }
++  if (typeof req.body === 'string') {
++    return req.body.trim() ? parseBody(req.body) : {};
++  }
++
++  const raw = await new Promise((resolve, reject) => {
++    const chunks = [];
++    let size = 0;
++
++    req.on('data', (chunk) => {
++      size += chunk.length;
++      if (size > maxBytes) {
++        req.destroy();
++        reject(new Error('Corpo grande demais.'));
++        return;
++      }
++      chunks.push(chunk);
++    });
++    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
++    req.on('error', reject);
++  });
++
++  return raw.trim() ? parseBody(raw) : {};
++}
++
++module.exports = { json, readJson };
+diff --git a/maquininha/lib/payments.js b/maquininha/lib/payments.js
+new file mode 100644
+index 0000000..a21ec11
+--- /dev/null
++++ b/maquininha/lib/payments.js
+@@ -0,0 +1,171 @@
++'use strict';
++
++// Cobrancas simuladas. Roda SOMENTE no servidor.
++//
++// Nada e cobrado de ninguem: o resultado e decidido aqui, por regras
++// fixas e por sorteio. O navegador nao decide aprovacao.
++//
++// Regras da simulacao:
++//   - Senha "0000" recusa (senha incorreta).
++//   - Valor acima de R$ 3.000,00 recusa (limite do cartao).
++//   - Centavos 13 recusa sempre (regra fixa, util para testar).
++//   - Nos outros casos, 8% de recusa aleatoria do emissor.
++
++const crypto = require('crypto');
++const { db } = require('./db');
++
++const METHODS = ['credit', 'debit'];
++const ENTRIES = ['contactless', 'chip'];
++const MAX_AMOUNT = 3000;
++const DECLINE_CENTS = 13;
++const RANDOM_DECLINE = 0.08;
++const BRANDS = ['VISA', 'MASTERCARD', 'ELO', 'HIPERCARD'];
++const FIELDS = 'id, amount, method, entry_mode, installments, status, auth_code, ' +
++  'decline_reason, card_brand, card_last4, sale_id, origin, created_at';
++
++const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
++const isMoney = (value) => typeof value === 'number' && value > 0 && value < 1e9 &&
++  Math.abs(value * 100 - Math.round(value * 100)) < 1e-4;
++
++function view(row) {
++  return {
++    id: row.id,
++    amount: Number(row.amount),
++    method: row.method,
++    entryMode: row.entry_mode,
++    installments: row.installments,
++    status: row.status,
++    authCode: row.auth_code || null,
++    declineReason: row.decline_reason || null,
++    cardBrand: row.card_brand || null,
++    cardLast4: row.card_last4 || null,
++    saleId: row.sale_id || null,
++    origin: row.origin,
++    createdAt: row.created_at
++  };
++}
++
++function parseCharge(body) {
++  const source = body && typeof body === 'object' ? body : {};
++  if (!isUuid(source.requestId)) return { error: 'Pedido inválido.' };
++  if (!isMoney(source.amount)) return { error: 'Valor inválido.' };
++  if (!METHODS.includes(source.method)) return { error: 'Escolha crédito ou débito.' };
++  if (!ENTRIES.includes(source.entry)) return { error: 'Escolha aproximação ou chip.' };
++
++  const installments = Number(source.installments || 1);
++  if (!Number.isInteger(installments) || installments < 1 || installments > 12) {
++    return { error: 'Parcelamento inválido.' };
++  }
++
++  const pin = String(source.pin || '');
++  if (!/^\d{4}$/.test(pin)) return { error: 'A senha tem 4 dígitos.' };
++
++  return {
++    value: {
++      requestId: source.requestId,
++      amount: Math.round(source.amount * 100) / 100,
++      method: source.method,
++      entry: source.entry,
++      installments,
++      pin
++    }
++  };
++}
++
++function simulate(amount, pin) {
++  const cents = Math.round(amount * 100);
++  const brand = BRANDS[crypto.randomInt(BRANDS.length)];
++  const last4 = String(crypto.randomInt(10000)).padStart(4, '0');
++
++  if (pin === '0000') {
++    return { status: 'declined', reason: 'Senha incorreta.', brand, last4 };
++  }
++  if (amount > MAX_AMOUNT) {
++    return { status: 'declined', reason: 'Valor acima do limite do cartão (R$ 3.000,00).', brand, last4 };
++  }
++  if (cents % 100 === DECLINE_CENTS) {
++    return { status: 'declined', reason: 'Recusado pelo emissor (regra de teste: centavos 13).', brand, last4 };
++  }
++  if (Math.random() < RANDOM_DECLINE) {
++    return { status: 'declined', reason: 'Recusado pelo emissor. Tente outro cartão.', brand, last4 };
++  }
++
++  return {
++    status: 'approved',
++    authCode: String(crypto.randomInt(1000000)).padStart(6, '0'),
++    brand,
++    last4
++  };
++}
++
++async function find(terminal, requestId) {
++  if (!isUuid(requestId)) return null;
++  const { data, error } = await db()
++    .from('terminal_payments')
++    .select(FIELDS)
++    .eq('supermarket_id', terminal.supermarket_id)
++    .eq('terminal_id', terminal.id)
++    .eq('request_id', requestId)
++    .maybeSingle();
++
++  if (error) throw new Error(`ler cobranca: ${error.message}`);
++  return data ? view(data) : null;
++}
++
++// Devolve { payment } ou { error }. Reenvio do mesmo requestId nao duplica.
++async function charge(terminal, body) {
++  const check = parseCharge(body);
++  if (check.error) return { error: check.error };
++
++  const { requestId, amount, method, entry, installments, pin } = check.value;
++
++  const existing = await find(terminal, requestId);
++  if (existing) return { payment: existing, repeated: true };
++
++  const result = simulate(amount, pin);
++  const { data, error } = await db()
++    .from('terminal_payments')
++    .insert({
++      supermarket_id: terminal.supermarket_id,
++      terminal_id: terminal.id,
++      request_id: requestId,
++      amount,
++      method,
++      entry_mode: entry,
++      installments,
++      status: result.status,
++      auth_code: result.authCode || null,
++      decline_reason: result.reason || null,
++      card_brand: result.brand,
++      card_last4: result.last4,
++      origin: 'terminal'
++    })
++    .select(FIELDS)
++    .maybeSingle();
++
++  if (error && error.code === '23505') {
++    const again = await find(terminal, requestId);
++    if (again) return { payment: again, repeated: true };
++  }
++  if (error) throw new Error(`registrar cobranca: ${error.message}`);
++
++  return { payment: view(data) };
++}
++
++async function list(terminal, limit) {
++  const size = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
++  const { data, error } = await db()
++    .from('terminal_payments')
++    .select(FIELDS)
++    .eq('supermarket_id', terminal.supermarket_id)
++    .eq('terminal_id', terminal.id)
++    .order('created_at', { ascending: false })
++    .limit(size);
++
++  if (error) throw new Error(`listar cobrancas: ${error.message}`);
++  return (data || []).map(view);
++}
++
++module.exports = { METHODS, ENTRIES, MAX_AMOUNT, parseCharge, charge, find, list, view };
+diff --git a/maquininha/lib/terminals.js b/maquininha/lib/terminals.js
+new file mode 100644
+index 0000000..382b13f
+--- /dev/null
++++ b/maquininha/lib/terminals.js
+@@ -0,0 +1,168 @@
++'use strict';
++
++// Credencial da maquininha. Roda SOMENTE no servidor.
++//
++// O aparelho nao tem login de operador. Ele recebe um token proprio no
++// momento da vinculacao (codigo temporario de 6 digitos) e o envia em
++// cada pedido: Authorization: Bearer <token>.
++//
++// O token nunca e gravado: o banco guarda so o hash SHA-256.
++// Revogar a maquininha invalida o token na hora.
++// O id da partida NUNCA serve como credencial.
++
++const crypto = require('crypto');
++const { db } = require('./db');
++
++const CODE_RE = /^\d{6}$/;
++const TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
++const LABEL_MAX = 40;
++const TOUCH_MINUTES = 5;
++
++const hash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
++const newToken = () => crypto.randomBytes(32).toString('base64url');
++
++function bearer(req) {
++  const header = String((req.headers && req.headers.authorization) || '').trim();
++  const match = /^Bearer\s+(\S+)$/i.exec(header);
++  return match && TOKEN_RE.test(match[1]) ? match[1] : '';
++}
++
++function storeView(store) {
++  if (!store) return null;
++  return {
++    id: store.id,
++    name: store.name,
++    slug: store.slug,
++    primaryColor: store.primary_color,
++    secondaryColor: store.secondary_color
++  };
++}
++
++function view(terminal, store) {
++  return {
++    id: terminal.id,
++    label: terminal.label,
++    status: terminal.status,
++    createdAt: terminal.created_at,
++    lastSeenAt: terminal.last_seen_at,
++    store: storeView(store)
++  };
++}
++
++// Vincula a maquininha com o codigo temporario. Devolve { token, terminal }
++// ou { error }. O codigo e consumido de forma atomica: uso unico.
++async function pair(rawCode, rawLabel) {
++  const code = String(rawCode || '').replace(/\D/g, '').slice(0, 6);
++  if (!CODE_RE.test(code)) return { error: 'O código tem 6 dígitos.' };
++
++  const label = String(rawLabel || '').trim().slice(0, LABEL_MAX) || 'Maquininha';
++  if (label.length < 2) return { error: 'Informe um nome de 2 a 40 caracteres.' };
++
++  const now = new Date().toISOString();
++  const { data: found, error } = await db()
++    .from('terminal_pairing_codes')
++    .select('id, supermarket_id, expires_at')
++    .eq('code_hash', hash(code))
++    .is('used_at', null)
++    .gt('expires_at', now)
++    .order('created_at', { ascending: false })
++    .limit(1)
++    .maybeSingle();
++
++  if (error) throw new Error(`ler codigo: ${error.message}`);
++  if (!found) return { error: 'Código inválido ou vencido. Gere outro no supermercado.' };
++
++  // Consome o codigo: dois aparelhos nao usam o mesmo codigo.
++  const { data: used, error: useError } = await db()
++    .from('terminal_pairing_codes')
++    .update({ used_at: new Date().toISOString() })
++    .eq('id', found.id)
++    .is('used_at', null)
++    .select('id')
++    .maybeSingle();
++
++  if (useError) throw new Error(`usar codigo: ${useError.message}`);
++  if (!used) return { error: 'Este código já foi usado. Gere outro no supermercado.' };
++
++  const { data: store, error: storeError } = await db()
++    .from('supermarkets')
++    .select('id, name, slug, status, primary_color, secondary_color')
++    .eq('id', found.supermarket_id)
++    .maybeSingle();
++
++  if (storeError) throw new Error(`ler supermercado: ${storeError.message}`);
++  if (!store) return { error: 'Supermercado não encontrado.' };
++  if (store.status !== 'active') return { error: 'A partida não está ativa.' };
++
++  const token = newToken();
++  const { data: terminal, error: insertError } = await db()
++    .from('terminals')
++    .insert({ supermarket_id: store.id, label, token_hash: hash(token) })
++    .select('id, supermarket_id, label, status, created_at, last_seen_at')
++    .maybeSingle();
++
++  if (insertError) throw new Error(`criar terminal: ${insertError.message}`);
++
++  await db()
++    .from('terminal_pairing_codes')
++    .update({ used_terminal_id: terminal.id })
++    .eq('id', found.id)
++    .then(() => {}, () => {});
++
++  return { token, terminal: view(terminal, store) };
++}
++
++// Confere o token do aparelho e a partida. Devolve { terminal, store }
++// ou { error, status }.
++async function authenticate(req) {
++  const token = bearer(req);
++  if (!token) return { error: 'Maquininha não conectada.', status: 401 };
++
++  const { data: terminal, error } = await db()
++    .from('terminals')
++    .select('id, supermarket_id, label, status, created_at, last_seen_at, revoked_at')
++    .eq('token_hash', hash(token))
++    .maybeSingle();
++
++  if (error) throw new Error(`ler terminal: ${error.message}`);
++  if (!terminal) return { error: 'Maquininha não reconhecida. Conecte de novo.', status: 401 };
++  if (terminal.status !== 'active' || terminal.revoked_at) {
++    return { error: 'Esta maquininha foi revogada. Conecte outra.', status: 401 };
++  }
++
++  const { data: store, error: storeError } = await db()
++    .from('supermarkets')
++    .select('id, name, slug, status, primary_color, secondary_color')
++    .eq('id', terminal.supermarket_id)
++    .maybeSingle();
++
++  if (storeError) throw new Error(`ler supermercado: ${storeError.message}`);
++  if (!store) return { error: 'Supermercado não encontrado.', status: 403 };
++  if (store.status !== 'active') return { error: 'A partida não está ativa.', status: 403 };
++
++  // Ultimo acesso, no maximo uma vez a cada 5 minutos.
++  if (Date.now() - new Date(terminal.last_seen_at).getTime() > TOUCH_MINUTES * 60 * 1000) {
++    await db()
++      .from('terminals')
++      .update({ last_seen_at: new Date().toISOString() })
++      .eq('id', terminal.id)
++      .then(() => {}, () => {});
++  }
++
++  return { terminal, store };
++}
++
++async function revoke(terminalId) {
++  const { data, error } = await db()
++    .from('terminals')
++    .update({ status: 'revoked', revoked_at: new Date().toISOString() })
++    .eq('id', terminalId)
++    .eq('status', 'active')
++    .select('id')
++    .maybeSingle();
++
++  if (error) throw new Error(`revogar terminal: ${error.message}`);
++  return Boolean(data);
++}
++
++module.exports = { pair, authenticate, revoke, view, storeView, hash, newToken };
+diff --git a/maquininha/package.json b/maquininha/package.json
+new file mode 100644
+index 0000000..504d7a1
+--- /dev/null
++++ b/maquininha/package.json
+@@ -0,0 +1,16 @@
++{
++  "name": "maquininha-simulator",
++  "version": "0.1.0",
++  "private": true,
++  "description": "Maquininha Simulator - terminal de pagamento simulado",
++  "scripts": {
++    "dev": "node server.js",
++    "check": "node --check server.js && node --check api/terminal.js && node --check lib/db.js && node --check lib/http.js && node --check lib/terminals.js && node --check lib/payments.js && node --check public/app.js"
++  },
++  "engines": {
++    "node": ">=20"
++  },
++  "dependencies": {
++    "@supabase/supabase-js": "^2.45.0"
++  }
++}
+diff --git a/maquininha/public/app.js b/maquininha/public/app.js
+new file mode 100644
+index 0000000..54deaf8
+--- /dev/null
++++ b/maquininha/public/app.js
+@@ -0,0 +1,519 @@
++'use strict';
++
++// Maquininha Simulator - aplicacao do terminal.
++// Nao depende de nenhum arquivo do Supermercado Simulator.
++//
++// Fluxo: conectar -> inicio -> valor -> credito/debito -> aproximar/inserir
++//        -> senha -> processamento -> resultado -> comprovante.
++// O resultado da cobranca vem do servidor. O navegador nao decide aprovacao.
++
++const TOKEN_KEY = 'maquininha.token';
++const MAX_CENTS = 999999999; // R$ 9.999.999,99
++
++const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
++
++const METHOD_NAMES = { credit: 'Crédito', debit: 'Débito' };
++const ENTRY_NAMES = { contactless: 'Aproximação', chip: 'Chip' };
++const SCREENS = ['pair', 'idle', 'amount', 'method', 'entry', 'pin', 'processing', 'result', 'receipt', 'history'];
++
++const state = {
++  token: '',
++  terminal: null,
++  store: null,
++  screen: 'pair',
++  amountCents: 0,
++  method: '',
++  entry: '',
++  pin: '',
++  payment: null,
++  requestId: '',
++  history: []
++};
++
++const $ = (id) => document.getElementById(id);
++const brl = (cents) => money.format(cents / 100);
++
++function el(tag, text, className) {
++  const node = document.createElement(tag);
++  if (text !== undefined && text !== null) node.textContent = String(text);
++  if (className) node.className = className;
++  return node;
++}
++
++// ---------- Comunicacao ----------
++
++async function api(action, options = {}) {
++  const url = new URL('/api/terminal', location.origin);
++  url.searchParams.set('action', action);
++  for (const [key, value] of Object.entries(options.query || {})) {
++    url.searchParams.set(key, value);
++  }
++
++  const headers = {};
++  if (state.token) headers.Authorization = `Bearer ${state.token}`;
++
++  let body;
++  if (options.body) {
++    headers['Content-Type'] = 'application/json';
++    body = JSON.stringify(options.body);
++  }
++
++  let response;
++  try {
++    response = await fetch(url, { method: body ? 'POST' : 'GET', headers, body });
++  } catch (err) {
++    setNet(false);
++    throw new Error('Sem conexão com o servidor.');
++  }
++
++  setNet(true);
++  const data = await response.json().catch(() => ({}));
++  if (!response.ok) {
++    const error = new Error(data.error || 'Falha de comunicação.');
++    error.status = response.status;
++    throw error;
++  }
++  return data;
++}
++
++function setNet(online) {
++  const net = $('net');
++  net.className = `net ${online ? 'ok' : 'off'}`;
++}
++
++// ---------- Telas ----------
++
++function show(name) {
++  state.screen = name;
++  for (const id of SCREENS) {
++    const screen = $(`screen-${id}`);
++    if (screen) screen.hidden = id !== name;
++  }
++  const area = document.querySelector('.screen-area');
++  if (area) area.scrollTop = 0;
++
++  if (name === 'pair') $('pair-code').focus();
++  if (name === 'amount') $('amount-next').focus();
++  if (name === 'pin') $('pin-confirm').focus();
++}
++
++function renderStore() {
++  const store = state.store || {};
++  const terminal = state.terminal || {};
++  $('store-name').textContent = store.name || '';
++  $('idle-store').textContent = store.name || 'Pronto';
++  $('idle-terminal').textContent = terminal.label ? `Maquininha ${terminal.label}` : '';
++}
++
++// ---------- Vinculacao ----------
++
++function showPairError(message) {
++  const box = $('pair-error');
++  box.textContent = message || '';
++  box.hidden = !message;
++}
++
++async function pair(event) {
++  if (event) event.preventDefault();
++  const code = $('pair-code').value.replace(/\D/g, '');
++  const label = $('pair-label').value.trim();
++  showPairError('');
++
++  if (code.length !== 6) return showPairError('Digite os 6 dígitos do código.');
++  if (label.length < 2) return showPairError('Dê um nome à maquininha, por exemplo "Caixa 1".');
++
++  const button = $('pair-submit');
++  button.disabled = true;
++  button.textContent = 'Conectando...';
++
++  try {
++    const data = await api('pair', { body: { code, label } });
++    state.token = data.token;
++    state.terminal = data.terminal;
++    state.store = data.terminal.store;
++    localStorage.setItem(TOKEN_KEY, data.token);
++    $('pair-code').value = '';
++    renderStore();
++    show('idle');
++    refreshLast();
++  } catch (err) {
++    showPairError(err.message);
++  } finally {
++    button.disabled = false;
++    button.textContent = 'Conectar';
++  }
++}
++
++async function unpair() {
++  if (!window.confirm('Desconectar esta maquininha? Ela precisará de um novo código.')) return;
++  try {
++    await api('revoke', { body: {} });
++  } catch (err) {
++    // Mesmo sem resposta, o aparelho esquece a credencial local.
++  }
++  state.token = '';
++  state.terminal = null;
++  state.store = null;
++  localStorage.removeItem(TOKEN_KEY);
++  $('store-name').textContent = '';
++  show('pair');
++}
++
++// ---------- Valor ----------
++
++function renderAmount() {
++  $('amount-display').textContent = brl(state.amountCents);
++  $('amount-next').disabled = state.amountCents < 1;
++}
++
++function amountKey(key) {
++  if (key === 'back') {
++    state.amountCents = Math.floor(state.amountCents / 10);
++  } else if (key === '00') {
++    state.amountCents = Math.min(state.amountCents * 100, MAX_CENTS);
++  } else {
++    const next = state.amountCents * 10 + Number(key);
++    if (next <= MAX_CENTS) state.amountCents = next;
++  }
++  renderAmount();
++}
++
++function startCharge() {
++  state.amountCents = 0;
++  state.method = '';
++  state.entry = '';
++  state.pin = '';
++  state.payment = null;
++  state.requestId = '';
++  renderAmount();
++  renderPin();
++  show('amount');
++}
++
++// ---------- Senha ----------
++
++function renderPin() {
++  const dots = $('pin-dots').children;
++  for (let i = 0; i < dots.length; i += 1) {
++    dots[i].classList.toggle('on', i < state.pin.length);
++  }
++  $('pin-confirm').disabled = state.pin.length !== 4;
++}
++
++function pinKey(key) {
++  if (key === 'back') state.pin = state.pin.slice(0, -1);
++  else if (key === 'clear') state.pin = '';
++  else if (state.pin.length < 4) state.pin += key;
++  renderPin();
++}
++
++// ---------- Cobranca ----------
++
++async function submitCharge() {
++  if (!state.requestId) state.requestId = crypto.randomUUID();
++  show('processing');
++
++  try {
++    const data = await api('charge', {
++      body: {
++        requestId: state.requestId,
++        amount: state.amountCents / 100,
++        method: state.method,
++        entry: state.entry,
++        installments: 1,
++        pin: state.pin
++      }
++    });
++    state.payment = data.payment;
++    state.requestId = '';
++    showResult(data.payment);
++  } catch (err) {
++    // A cobranca pode ter sido registrada. O mesmo requestId devolve o
++    // resultado gravado, sem duplicar.
++    state.payment = { status: 'error', amount: state.amountCents / 100, reason: err.message };
++    showResult(state.payment);
++  }
++}
++
++function showResult(payment) {
++  const approved = payment.status === 'approved';
++  const declined = payment.status === 'declined';
++
++  const icon = $('result-icon');
++  icon.className = `result-icon ${approved ? 'ok' : declined ? 'bad' : 'warn'}`;
++  icon.textContent = approved ? '✓' : declined ? '✕' : '!';
++
++  $('result-title').textContent = approved ? 'Pagamento aprovado'
++    : declined ? 'Pagamento recusado' : 'Não foi possível concluir';
++  $('result-amount').textContent = money.format(Number(payment.amount) || 0);
++
++  const reason = $('result-reason');
++  reason.textContent = payment.declineReason || payment.reason || '';
++  reason.hidden = !reason.textContent;
++
++  const rows = [];
++  if (approved) {
++    rows.push(['Forma', METHOD_NAMES[payment.method] || payment.method]);
++    rows.push(['Entrada', ENTRY_NAMES[payment.entryMode] || payment.entryMode]);
++    if (payment.cardBrand) rows.push(['Cartão', `${payment.cardBrand} •••• ${payment.cardLast4}`]);
++    if (payment.authCode) rows.push(['Autorização', payment.authCode]);
++    rows.push(['Data', dateTime.format(new Date(payment.createdAt))]);
++  }
++  $('result-data').replaceChildren(...rows.flatMap(([key, value]) => [el('dt', key), el('dd', value)]));
++
++  $('result-receipt').hidden = !approved;
++  $('result-again').textContent = approved ? 'Nova cobrança' : 'Tentar de novo';
++  show('result');
++}
++
++// ---------- Comprovante ----------
++
++function renderReceipt(payment) {
++  const store = state.store || {};
++  const terminal = state.terminal || {};
++  const body = $('receipt-body');
++
++  const line = (label, value) => {
++    const row = el('div', null, 'receipt-line');
++    row.append(el('span', label), el('span', value));
++    return row;
++  };
++
++  body.replaceChildren(
++    el('h2', (store.name || 'SUPERMERCADO').toUpperCase()),
++    el('p', 'Comprovante de pagamento simulado', 'receipt-sub'),
++    el('hr'),
++    line('Maquininha', terminal.label || '-'),
++    line('Data', dateTime.format(new Date(payment.createdAt))),
++    el('hr'),
++    el('p', 'APROVADO', 'receipt-status'),
++    el('p', money.format(Number(payment.amount)), 'receipt-total'),
++    line('Forma', METHOD_NAMES[payment.method] || payment.method),
++    line('Entrada', ENTRY_NAMES[payment.entryMode] || payment.entryMode),
++    line('Cartão', `${payment.cardBrand || '-'} •••• ${payment.cardLast4 || '----'}`),
++    line('Autorização', payment.authCode || '-'),
++    el('hr'),
++    el('p', 'Simulação. Nenhum valor foi cobrado.', 'receipt-note')
++  );
++}
++
++// ---------- Historico ----------
++
++async function openHistory() {
++  show('history');
++  $('history-list').replaceChildren();
++  $('history-empty').hidden = true;
++  $('history-error').hidden = true;
++  $('history-loading').hidden = false;
++
++  try {
++    const data = await api('history', { query: { limit: '20' } });
++    state.history = data.payments || [];
++    renderHistory();
++  } catch (err) {
++    $('history-error').textContent = err.message;
++    $('history-error').hidden = false;
++  } finally {
++    $('history-loading').hidden = true;
++  }
++}
++
++function renderHistory() {
++  const list = $('history-list');
++  $('history-empty').hidden = state.history.length > 0;
++
++  list.replaceChildren(...state.history.map((payment) => {
++    const approved = payment.status === 'approved';
++    const item = el('li');
++    item.append(
++      el('span', money.format(Number(payment.amount)), 'h-amount'),
++      el('span', approved ? 'Aprovado' : 'Recusado', `h-status ${approved ? 'ok' : 'bad'}`),
++      el('span', [
++        METHOD_NAMES[payment.method] || payment.method,
++        ENTRY_NAMES[payment.entryMode] || payment.entryMode,
++        dateTime.format(new Date(payment.createdAt))
++      ].join(' · '), 'h-meta')
++    );
++    return item;
++  }));
++}
++
++async function refreshLast() {
++  const box = $('idle-last');
++  try {
++    const data = await api('history', { query: { limit: '1' } });
++    const last = (data.payments || [])[0];
++    if (!last) {
++      box.hidden = true;
++      return;
++    }
++    box.textContent = `Última cobrança: ${money.format(Number(last.amount))} · ` +
++      `${last.status === 'approved' ? 'aprovada' : 'recusada'} · ` +
++      dateTime.format(new Date(last.createdAt));
++    box.hidden = false;
++  } catch (err) {
++    box.hidden = true;
++  }
++}
++
++// ---------- Eventos ----------
++
++$('pair-form').addEventListener('submit', pair);
++$('pair-code').addEventListener('input', (event) => {
++  event.target.value = event.target.value.replace(/\D/g, '').slice(0, 6);
++  showPairError('');
++});
++
++$('new-charge').addEventListener('click', startCharge);
++$('open-history').addEventListener('click', openHistory);
++$('unpair').addEventListener('click', unpair);
++
++$('keypad').addEventListener('click', (event) => {
++  const key = event.target.closest('.key');
++  if (key) amountKey(key.dataset.key);
++});
++$('pin-keypad').addEventListener('click', (event) => {
++  const key = event.target.closest('.key');
++  if (key) pinKey(key.dataset.key);
++});
++
++$('amount-cancel').addEventListener('click', () => show('idle'));
++$('amount-next').addEventListener('click', () => {
++  if (state.amountCents < 1) return;
++  $('method-amount').textContent = brl(state.amountCents);
++  show('method');
++});
++
++for (const button of document.querySelectorAll('[data-method]')) {
++  button.addEventListener('click', () => {
++    state.method = button.dataset.method;
++    $('entry-amount').textContent = brl(state.amountCents);
++    $('entry-hint').textContent = state.method === 'credit'
++      ? 'Crédito selecionado. Aproxime o cartão ou insira no chip.'
++      : 'Débito selecionado. Aproxime o cartão ou insira no chip.';
++    show('entry');
++  });
++}
++
++$('method-cancel').addEventListener('click', () => show('amount'));
++
++for (const button of document.querySelectorAll('[data-entry]')) {
++  button.addEventListener('click', () => {
++    state.entry = button.dataset.entry;
++    state.pin = '';
++    renderPin();
++    show('pin');
++  });
++}
++
++$('entry-cancel').addEventListener('click', () => show('method'));
++$('pin-cancel').addEventListener('click', () => show('entry'));
++$('pin-confirm').addEventListener('click', submitCharge);
++
++$('result-receipt').addEventListener('click', () => {
++  if (!state.payment) return;
++  renderReceipt(state.payment);
++  show('receipt');
++});
++
++$('result-again').addEventListener('click', () => {
++  if (state.payment && state.payment.status === 'error') {
++    // Mesmo pedido: o servidor devolve o resultado ja gravado, se houver.
++    submitCharge();
++    return;
++  }
++  state.pin = '';
++  renderPin();
++  show('entry');
++});
++
++$('result-home').addEventListener('click', () => {
++  show('idle');
++  refreshLast();
++});
++
++$('receipt-back').addEventListener('click', () => show('result'));
++$('receipt-print').addEventListener('click', () => window.print());
++
++$('history-back').addEventListener('click', () => {
++  show('idle');
++  refreshLast();
++});
++
++// Teclado fisico: digitos, Enter e Escape.
++document.addEventListener('keydown', (event) => {
++  if (event.ctrlKey || event.altKey || event.metaKey) return;
++  const typing = ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
++
++  if (event.key === 'Escape') {
++    if (state.screen === 'amount') show('idle');
++    else if (state.screen === 'method') show('amount');
++    else if (state.screen === 'entry') show('method');
++    else if (state.screen === 'pin') show('entry');
++    else if (state.screen === 'receipt') show('result');
++    else if (state.screen === 'history') { show('idle'); refreshLast(); }
++    return;
++  }
++
++  if (typing) return;
++
++  if (state.screen === 'amount' && /^\d$/.test(event.key)) {
++    event.preventDefault();
++    amountKey(event.key);
++    return;
++  }
++
++  if (state.screen === 'pin' && /^\d$/.test(event.key)) {
++    event.preventDefault();
++    pinKey(event.key);
++    return;
++  }
++
++  if (event.key === 'Backspace') {
++    if (state.screen === 'amount') { event.preventDefault(); amountKey('back'); }
++    if (state.screen === 'pin') { event.preventDefault(); pinKey('back'); }
++    return;
++  }
++
++  if (event.key === 'Enter') {
++    if (state.screen === 'amount' && state.amountCents > 0) { event.preventDefault(); $('amount-next').click(); }
++    else if (state.screen === 'pin' && state.pin.length === 4) { event.preventDefault(); submitCharge(); }
++    else if (state.screen === 'idle') { event.preventDefault(); startCharge(); }
++  }
++});
++
++// ---------- Inicio ----------
++
++async function boot() {
++  const params = new URLSearchParams(location.search);
++  const code = (params.get('pair') || '').replace(/\D/g, '').slice(0, 6);
++  state.token = localStorage.getItem(TOKEN_KEY) || '';
++
++  if (!state.token) {
++    if (code) $('pair-code').value = code;
++    show('pair');
++    return;
++  }
++
++  try {
++    const data = await api('session');
++    state.terminal = data.terminal;
++    state.store = data.store;
++    renderStore();
++    show('idle');
++    refreshLast();
++  } catch (err) {
++    if (err.status === 401) {
++      localStorage.removeItem(TOKEN_KEY);
++      state.token = '';
++      if (code) $('pair-code').value = code;
++      show('pair');
++      return;
++    }
++    show('pair');
++    showPairError(err.message);
++  }
++}
++
++boot();
+diff --git a/maquininha/public/favicon.svg b/maquininha/public/favicon.svg
+new file mode 100644
+index 0000000..614085b
+--- /dev/null
++++ b/maquininha/public/favicon.svg
+@@ -0,0 +1,11 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Maquininha Simulator">
++  <rect width="64" height="64" rx="14" fill="#111a2b"/>
++  <rect x="12" y="10" width="40" height="26" rx="6" fill="#3b82f6"/>
++  <rect x="17" y="15" width="30" height="16" rx="3" fill="#0b1220"/>
++  <rect x="20" y="19" width="16" height="3" rx="1.5" fill="#93a3c0"/>
++  <rect x="20" y="25" width="10" height="3" rx="1.5" fill="#93a3c0"/>
++  <rect x="12" y="42" width="40" height="12" rx="4" fill="#1a2438" stroke="#2a3a58"/>
++  <circle cx="20" cy="48" r="2.4" fill="#22c55e"/>
++  <circle cx="30" cy="48" r="2.4" fill="#93a3c0"/>
++  <circle cx="40" cy="48" r="2.4" fill="#93a3c0"/>
++</svg>
+diff --git a/maquininha/public/index.html b/maquininha/public/index.html
+new file mode 100644
+index 0000000..23e080e
+--- /dev/null
++++ b/maquininha/public/index.html
+@@ -0,0 +1,194 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
++  <meta name="robots" content="noindex">
++  <meta name="theme-color" content="#0b1220">
++  <title>Maquininha Simulator</title>
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="stylesheet" href="/style.css">
++</head>
++<body>
++  <div class="device">
++    <header class="device-bar">
++      <span class="brand">Maquininha<strong>Simulator</strong></span>
++      <span id="store-name" class="store"></span>
++      <span id="net" class="net" title="Conexão com o servidor" aria-hidden="true"></span>
++    </header>
++
++    <main class="screen-area">
++
++      <!-- 1. Vinculacao -->
++      <section class="screen screen-center" id="screen-pair" hidden>
++        <h1>Conectar maquininha</h1>
++        <p class="hint">Peça o código de 6 dígitos no supermercado. Ele vale por 10 minutos e serve uma vez.</p>
++        <form id="pair-form" class="stack" novalidate autocomplete="off">
++          <label class="field">
++            <span>Código</span>
++            <input id="pair-code" class="code-input" inputmode="numeric" maxlength="6"
++                   placeholder="000000" autocomplete="one-time-code" aria-describedby="pair-error">
++          </label>
++          <label class="field">
++            <span>Nome desta maquininha</span>
++            <input id="pair-label" maxlength="40" placeholder="Caixa 1">
++          </label>
++          <p id="pair-error" class="alert" role="alert" hidden></p>
++          <button type="submit" class="btn primary big" id="pair-submit">Conectar</button>
++        </form>
++        <details class="rules">
++          <summary>Como funciona</summary>
++          <p>O código liga esta maquininha a uma partida. Depois disso o aparelho guarda uma credencial própria.</p>
++          <p>O supermercado pode revogar a maquininha a qualquer momento.</p>
++          <p>Nenhum pagamento real é feito. Tudo é simulado.</p>
++        </details>
++      </section>
++
++      <!-- 2. Tela inicial -->
++      <section class="screen screen-center" id="screen-idle" hidden>
++        <p class="eyebrow" id="idle-terminal"></p>
++        <h1 id="idle-store">Pronto</h1>
++        <p class="hint">Aguardando uma cobrança.</p>
++        <button type="button" class="btn primary big" id="new-charge">Nova cobrança</button>
++        <div class="row">
++          <button type="button" class="btn ghost" id="open-history">Histórico</button>
++          <button type="button" class="btn ghost danger" id="unpair">Desconectar</button>
++        </div>
++        <p class="last" id="idle-last" hidden></p>
++      </section>
++
++      <!-- 3. Valor -->
++      <section class="screen" id="screen-amount" hidden>
++        <p class="eyebrow">Valor da cobrança</p>
++        <output id="amount-display" class="amount" aria-live="polite">R$ 0,00</output>
++        <div class="keypad" id="keypad">
++          <button type="button" class="key" data-key="1">1</button>
++          <button type="button" class="key" data-key="2">2</button>
++          <button type="button" class="key" data-key="3">3</button>
++          <button type="button" class="key" data-key="4">4</button>
++          <button type="button" class="key" data-key="5">5</button>
++          <button type="button" class="key" data-key="6">6</button>
++          <button type="button" class="key" data-key="7">7</button>
++          <button type="button" class="key" data-key="8">8</button>
++          <button type="button" class="key" data-key="9">9</button>
++          <button type="button" class="key" data-key="00">00</button>
++          <button type="button" class="key" data-key="0">0</button>
++          <button type="button" class="key" data-key="back" aria-label="Apagar">⌫</button>
++        </div>
++        <div class="row">
++          <button type="button" class="btn ghost" id="amount-cancel">Cancelar</button>
++          <button type="button" class="btn primary" id="amount-next" disabled>Continuar</button>
++        </div>
++      </section>
++
++      <!-- 4. Credito ou debito -->
++      <section class="screen" id="screen-method" hidden>
++        <p class="eyebrow">Forma de pagamento</p>
++        <output id="method-amount" class="amount small"></output>
++        <div class="stack">
++          <button type="button" class="btn choice" data-method="credit">
++            <strong>Crédito</strong><span>À vista ou parcelado</span>
++          </button>
++          <button type="button" class="btn choice" data-method="debit">
++            <strong>Débito</strong><span>Débito à vista</span>
++          </button>
++        </div>
++        <div class="row">
++          <button type="button" class="btn ghost" id="method-cancel">Cancelar</button>
++        </div>
++      </section>
++
++      <!-- 5. Aproximacao ou insercao -->
++      <section class="screen" id="screen-entry" hidden>
++        <p class="eyebrow">Cartão</p>
++        <output id="entry-amount" class="amount small"></output>
++        <p class="hint" id="entry-hint">Aproxime o cartão ou insira no chip.</p>
++        <div class="stack">
++          <button type="button" class="btn choice" data-entry="contactless">
++            <strong>Aproximar</strong><span>Pagamento por aproximação</span>
++          </button>
++          <button type="button" class="btn choice" data-entry="chip">
++            <strong>Inserir</strong><span>Cartão com chip</span>
++          </button>
++        </div>
++        <div class="row">
++          <button type="button" class="btn ghost" id="entry-cancel">Cancelar</button>
++        </div>
++      </section>
++
++      <!-- 6. Senha ficticia -->
++      <section class="screen" id="screen-pin" hidden>
++        <p class="eyebrow">Senha do cartão</p>
++        <p class="hint">Senha fictícia de 4 dígitos. Nada é enviado ao banco.</p>
++        <div class="pin-dots" id="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
++        <div class="keypad" id="pin-keypad">
++          <button type="button" class="key" data-key="1">1</button>
++          <button type="button" class="key" data-key="2">2</button>
++          <button type="button" class="key" data-key="3">3</button>
++          <button type="button" class="key" data-key="4">4</button>
++          <button type="button" class="key" data-key="5">5</button>
++          <button type="button" class="key" data-key="6">6</button>
++          <button type="button" class="key" data-key="7">7</button>
++          <button type="button" class="key" data-key="8">8</button>
++          <button type="button" class="key" data-key="9">9</button>
++          <button type="button" class="key" data-key="clear">C</button>
++          <button type="button" class="key" data-key="0">0</button>
++          <button type="button" class="key" data-key="back" aria-label="Apagar">⌫</button>
++        </div>
++        <div class="row">
++          <button type="button" class="btn ghost" id="pin-cancel">Cancelar</button>
++          <button type="button" class="btn primary" id="pin-confirm" disabled>Confirmar</button>
++        </div>
++      </section>
++
++      <!-- 7. Processamento -->
++      <section class="screen screen-center" id="screen-processing" hidden>
++        <span class="spinner" aria-hidden="true"></span>
++        <h1>Processando...</h1>
++        <p class="hint">Aguarde. Não retire o cartão.</p>
++        <p class="hint small">Simulação: nenhuma operadora é consultada.</p>
++      </section>
++
++      <!-- 8. Resultado -->
++      <section class="screen screen-center" id="screen-result" hidden>
++        <span class="result-icon" id="result-icon" aria-hidden="true"></span>
++        <h1 id="result-title"></h1>
++        <output id="result-amount" class="amount small"></output>
++        <p id="result-reason" class="hint" hidden></p>
++        <dl id="result-data" class="data"></dl>
++        <div class="stack">
++          <button type="button" class="btn primary" id="result-receipt" hidden>Ver comprovante</button>
++          <button type="button" class="btn ghost" id="result-again">Nova cobrança</button>
++          <button type="button" class="btn ghost" id="result-home">Voltar ao início</button>
++        </div>
++      </section>
++
++      <!-- 9. Comprovante -->
++      <section class="screen" id="screen-receipt" hidden>
++        <div class="receipt" id="receipt-body"></div>
++        <div class="row">
++          <button type="button" class="btn ghost" id="receipt-back">Voltar</button>
++          <button type="button" class="btn primary" id="receipt-print">Imprimir</button>
++        </div>
++      </section>
++
++      <!-- 10. Historico -->
++      <section class="screen" id="screen-history" hidden>
++        <div class="screen-head">
++          <h1>Histórico</h1>
++          <button type="button" class="btn ghost small" id="history-back">Voltar</button>
++        </div>
++        <p id="history-loading" class="hint" hidden>Carregando...</p>
++        <p id="history-empty" class="hint" hidden>Nenhuma cobrança nesta maquininha.</p>
++        <p id="history-error" class="alert" role="alert" hidden></p>
++        <ul id="history-list" class="history"></ul>
++      </section>
++
++    </main>
++
++    <footer class="device-foot">Simulação. Nenhum pagamento real é feito.</footer>
++  </div>
++
++  <script src="/app.js"></script>
++</body>
++</html>
+diff --git a/maquininha/public/style.css b/maquininha/public/style.css
+new file mode 100644
+index 0000000..63454fe
+--- /dev/null
++++ b/maquininha/public/style.css
+@@ -0,0 +1,430 @@
++/* Maquininha Simulator - identidade propria, sem sidebar e sem menus do
++   supermercado. Botoes grandes, valores destacados, leitura clara. */
++
++:root {
++  --bg: #070c16;
++  --surface: #111a2b;
++  --surface-2: #1a2438;
++  --surface-3: #22304a;
++  --line: #2a3a58;
++  --text: #eef3ff;
++  --muted: #93a3c0;
++  --accent: #3b82f6;
++  --accent-2: #2563eb;
++  --ok: #22c55e;
++  --bad: #ef4444;
++  --warn: #f59e0b;
++  --radius: 16px;
++  --shadow: 0 30px 80px rgba(0, 0, 0, .55);
++}
++
++* { box-sizing: border-box; }
++
++[hidden] { display: none !important; }
++
++html, body { height: 100%; }
++
++body {
++  margin: 0;
++  background:
++    radial-gradient(900px 600px at 15% -10%, #16233c 0%, transparent 60%),
++    radial-gradient(700px 500px at 110% 110%, #10203a 0%, transparent 55%),
++    var(--bg);
++  color: var(--text);
++  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
++  display: grid;
++  place-items: center;
++  padding: 16px;
++  -webkit-font-smoothing: antialiased;
++}
++
++/* ---------- Aparelho ---------- */
++
++.device {
++  width: min(440px, 100%);
++  height: min(880px, calc(100dvh - 32px));
++  display: flex;
++  flex-direction: column;
++  background: var(--surface);
++  border: 1px solid var(--line);
++  border-radius: 28px;
++  box-shadow: var(--shadow);
++  overflow: hidden;
++}
++
++.device-bar {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  padding: 14px 18px;
++  background: linear-gradient(180deg, #16223a, #111a2b);
++  border-bottom: 1px solid var(--line);
++  font-size: .8rem;
++  letter-spacing: .02em;
++}
++
++.brand { color: var(--muted); text-transform: uppercase; font-weight: 600; }
++.brand strong { color: var(--text); margin-left: 4px; letter-spacing: .04em; }
++
++.store {
++  margin-left: auto;
++  max-width: 45%;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  color: var(--text);
++  font-weight: 600;
++}
++
++.net {
++  width: 9px;
++  height: 9px;
++  border-radius: 50%;
++  background: var(--muted);
++  flex: none;
++}
++.net.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
++.net.off { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
++
++.device-foot {
++  padding: 10px 18px 14px;
++  text-align: center;
++  font-size: .72rem;
++  color: var(--muted);
++  border-top: 1px solid var(--line);
++}
++
++/* ---------- Telas ---------- */
++
++.screen-area { flex: 1; min-height: 0; display: flex; }
++
++.screen {
++  flex: 1;
++  min-height: 0;
++  overflow-y: auto;
++  padding: 20px;
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++}
++
++.screen-center { justify-content: center; text-align: center; }
++
++.screen-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++h1 { margin: 0; font-size: 1.45rem; line-height: 1.2; }
++
++.eyebrow {
++  margin: 0;
++  font-size: .75rem;
++  text-transform: uppercase;
++  letter-spacing: .12em;
++  color: var(--muted);
++  font-weight: 700;
++}
++
++.hint { margin: 0; color: var(--muted); font-size: .92rem; line-height: 1.45; }
++.hint.small { font-size: .8rem; }
++
++.last {
++  margin: 0;
++  padding: 10px 14px;
++  border-radius: 12px;
++  background: var(--surface-2);
++  border: 1px solid var(--line);
++  font-size: .85rem;
++  color: var(--muted);
++}
++
++.alert {
++  margin: 0;
++  padding: 12px 14px;
++  border-radius: 12px;
++  background: rgba(239, 68, 68, .12);
++  border: 1px solid rgba(239, 68, 68, .45);
++  color: #ffd7d7;
++  font-size: .88rem;
++  text-align: left;
++}
++
++/* ---------- Valor ---------- */
++
++.amount {
++  margin: 0;
++  font-size: clamp(2.2rem, 13vw, 3.2rem);
++  font-weight: 800;
++  letter-spacing: -.02em;
++  font-variant-numeric: tabular-nums;
++  color: var(--text);
++}
++
++.amount.small { font-size: clamp(1.6rem, 9vw, 2.2rem); }
++
++/* ---------- Botoes ---------- */
++
++.btn {
++  appearance: none;
++  border: 1px solid var(--line);
++  background: var(--surface-2);
++  color: var(--text);
++  border-radius: var(--radius);
++  padding: 14px 18px;
++  font-size: 1rem;
++  font-weight: 600;
++  font-family: inherit;
++  cursor: pointer;
++  transition: transform .06s ease, background .15s ease, border-color .15s ease;
++  text-align: center;
++}
++
++.btn:hover:not(:disabled) { background: var(--surface-3); }
++.btn:active:not(:disabled) { transform: scale(.985); }
++.btn:disabled { opacity: .45; cursor: not-allowed; }
++
++.btn.primary {
++  background: linear-gradient(180deg, var(--accent), var(--accent-2));
++  border-color: transparent;
++  box-shadow: 0 10px 24px rgba(37, 99, 235, .35);
++}
++.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #4b8ef8, #2f6ff0); }
++
++.btn.ghost { background: transparent; }
++.btn.ghost:hover:not(:disabled) { background: var(--surface-2); }
++
++.btn.danger { color: #ffb4b4; border-color: rgba(239, 68, 68, .4); }
++.btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, .12); }
++
++.btn.big { padding: 22px; font-size: 1.15rem; }
++.btn.small { padding: 8px 14px; font-size: .85rem; }
++
++.btn.choice {
++  display: flex;
++  flex-direction: column;
++  align-items: flex-start;
++  gap: 4px;
++  padding: 20px;
++  text-align: left;
++}
++.btn.choice strong { font-size: 1.15rem; }
++.btn.choice span { color: var(--muted); font-size: .85rem; font-weight: 500; }
++
++.row { display: flex; gap: 10px; }
++.row > .btn { flex: 1; }
++
++.stack { display: flex; flex-direction: column; gap: 10px; }
++
++/* ---------- Teclado ---------- */
++
++.keypad {
++  display: grid;
++  grid-template-columns: repeat(3, 1fr);
++  grid-auto-rows: minmax(52px, 1fr);
++  gap: 10px;
++  flex: 1;
++  min-height: 0;
++}
++
++.key {
++  appearance: none;
++  border: 1px solid var(--line);
++  background: var(--surface-2);
++  color: var(--text);
++  border-radius: 14px;
++  font-size: 1.35rem;
++  font-weight: 700;
++  font-family: inherit;
++  cursor: pointer;
++  transition: background .12s ease, transform .06s ease;
++}
++.key:hover { background: var(--surface-3); }
++.key:active { transform: scale(.97); background: var(--accent-2); }
++
++/* ---------- Senha ---------- */
++
++.pin-dots {
++  display: flex;
++  justify-content: center;
++  gap: 14px;
++  padding: 8px 0;
++}
++.pin-dots i {
++  width: 16px;
++  height: 16px;
++  border-radius: 50%;
++  border: 2px solid var(--line);
++  background: transparent;
++  transition: background .12s ease, border-color .12s ease;
++}
++.pin-dots i.on { background: var(--accent); border-color: var(--accent); }
++
++/* ---------- Processamento ---------- */
++
++.spinner {
++  width: 54px;
++  height: 54px;
++  margin: 0 auto;
++  border-radius: 50%;
++  border: 4px solid rgba(59, 130, 246, .2);
++  border-top-color: var(--accent);
++  animation: spin .9s linear infinite;
++}
++
++@keyframes spin { to { transform: rotate(360deg); } }
++
++/* ---------- Resultado ---------- */
++
++.result-icon {
++  width: 84px;
++  height: 84px;
++  margin: 0 auto;
++  border-radius: 50%;
++  display: grid;
++  place-items: center;
++  font-size: 2.4rem;
++  font-weight: 700;
++  border: 3px solid var(--line);
++  background: var(--surface-2);
++}
++.result-icon.ok { border-color: var(--ok); color: var(--ok); background: rgba(34, 197, 94, .12); }
++.result-icon.bad { border-color: var(--bad); color: var(--bad); background: rgba(239, 68, 68, .12); }
++.result-icon.warn { border-color: var(--warn); color: var(--warn); background: rgba(245, 158, 11, .12); }
++
++.data {
++  margin: 0;
++  display: grid;
++  grid-template-columns: auto 1fr;
++  gap: 8px 14px;
++  text-align: left;
++  padding: 14px;
++  border-radius: 14px;
++  background: var(--surface-2);
++  border: 1px solid var(--line);
++  font-size: .88rem;
++}
++.data:empty { display: none; }
++.data dt { color: var(--muted); }
++.data dd { margin: 0; text-align: right; font-weight: 600; }
++
++/* ---------- Comprovante ---------- */
++
++.receipt {
++  background: #f7f7f4;
++  color: #14181f;
++  border-radius: 14px;
++  padding: 20px 18px;
++  font-family: "Consolas", "SF Mono", ui-monospace, monospace;
++  font-size: .82rem;
++  line-height: 1.5;
++}
++.receipt h2 { margin: 0 0 2px; font-size: 1rem; text-align: center; letter-spacing: .04em; }
++.receipt .receipt-sub { margin: 0 0 12px; text-align: center; font-size: .72rem; color: #5b6472; }
++.receipt .receipt-status {
++  margin: 10px 0;
++  text-align: center;
++  font-weight: 700;
++  letter-spacing: .12em;
++  font-size: .78rem;
++}
++.receipt .receipt-total {
++  margin: 6px 0 12px;
++  text-align: center;
++  font-size: 1.6rem;
++  font-weight: 700;
++}
++.receipt hr { border: 0; border-top: 1px dashed #b9bfc9; margin: 12px 0; }
++.receipt .receipt-line { display: flex; justify-content: space-between; gap: 12px; }
++.receipt .receipt-line span:first-child { color: #5b6472; }
++.receipt .receipt-note { margin: 12px 0 0; text-align: center; font-size: .7rem; color: #5b6472; }
++
++/* ---------- Historico ---------- */
++
++.history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
++
++.history li {
++  display: grid;
++  grid-template-columns: 1fr auto;
++  gap: 4px 12px;
++  padding: 12px 14px;
++  border-radius: 14px;
++  background: var(--surface-2);
++  border: 1px solid var(--line);
++}
++.history .h-amount { font-weight: 700; font-variant-numeric: tabular-nums; }
++.history .h-meta { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; }
++.history .h-status {
++  align-self: center;
++  font-size: .72rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: .06em;
++  padding: 4px 8px;
++  border-radius: 999px;
++}
++.history .h-status.ok { color: var(--ok); background: rgba(34, 197, 94, .14); }
++.history .h-status.bad { color: #ff9d9d; background: rgba(239, 68, 68, .14); }
++
++/* ---------- Campos e regras ---------- */
++
++.field { display: flex; flex-direction: column; gap: 6px; text-align: left; }
++.field > span { font-size: .8rem; color: var(--muted); font-weight: 600; }
++
++.field input {
++  width: 100%;
++  padding: 14px 16px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--surface-2);
++  color: var(--text);
++  font-size: 1rem;
++  font-family: inherit;
++}
++.field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
++
++.code-input {
++  text-align: center;
++  font-size: 1.8rem !important;
++  letter-spacing: .35em;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++}
++
++.rules {
++  text-align: left;
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  padding: 12px 14px;
++  background: var(--surface-2);
++  font-size: .85rem;
++  color: var(--muted);
++}
++.rules summary { cursor: pointer; color: var(--text); font-weight: 600; }
++.rules p { margin: 8px 0 0; }
++
++/* ---------- Telas pequenas ---------- */
++
++@media (max-width: 520px) {
++  body { padding: 0; }
++  .device {
++    width: 100%;
++    height: 100dvh;
++    border-radius: 0;
++    border: 0;
++  }
++  .screen { padding: 16px; }
++}
++
++/* ---------- Impressao ---------- */
++
++@media print {
++  body { background: #fff; display: block; padding: 0; }
++  .device { width: 100%; height: auto; border: 0; box-shadow: none; border-radius: 0; }
++  .device-bar, .device-foot, .row, .screen-head { display: none !important; }
++  .screen:not(#screen-receipt) { display: none !important; }
++  #screen-receipt { padding: 0; overflow: visible; }
++  .receipt { border-radius: 0; padding: 0; font-size: .8rem; }
++}
+diff --git a/maquininha/server.js b/maquininha/server.js
+new file mode 100644
+index 0000000..60fe9d1
+--- /dev/null
++++ b/maquininha/server.js
+@@ -0,0 +1,92 @@
++'use strict';
++
++// Servidor local de desenvolvimento da maquininha.
++// Na Vercel as funcoes de api/ e a pasta public/ rodam sem este arquivo.
++// Uso: npm run dev   ->  http://127.0.0.1:3100
++
++const http = require('http');
++const fs = require('fs');
++const path = require('path');
++
++loadEnvFile('.env.local');
++loadEnvFile('.env');
++
++const PORT = Number(process.env.PORT) || 3100;
++const PUBLIC_DIR = path.join(__dirname, 'public');
++
++const TYPES = {
++  '.html': 'text/html; charset=utf-8',
++  '.css': 'text/css; charset=utf-8',
++  '.js': 'text/javascript; charset=utf-8',
++  '.json': 'application/json; charset=utf-8',
++  '.svg': 'image/svg+xml',
++  '.png': 'image/png',
++  '.ico': 'image/x-icon'
++};
++
++function loadEnvFile(name) {
++  const file = path.join(__dirname, name);
++  if (!fs.existsSync(file)) return;
++
++  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
++    const trimmed = line.trim();
++    if (!trimmed || trimmed.startsWith('#')) continue;
++
++    const index = trimmed.indexOf('=');
++    if (index < 0) continue;
++
++    const key = trimmed.slice(0, index).trim();
++    let value = trimmed.slice(index + 1).trim();
++    if (/^".*"$/.test(value) || /^'.*'$/.test(value)) value = value.slice(1, -1);
++
++    if (!(key in process.env)) process.env[key] = value;
++  }
++}
++
++function sendStatic(res, urlPath) {
++  const safePath = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
++  const file = path.join(PUBLIC_DIR, safePath);
++
++  if (!file.startsWith(PUBLIC_DIR)) {
++    res.statusCode = 403;
++    return res.end('Proibido');
++  }
++
++  fs.readFile(file, (err, data) => {
++    if (err) {
++      res.statusCode = 404;
++      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
++      return res.end('Nao encontrado');
++    }
++    res.statusCode = 200;
++    res.setHeader('Content-Type', TYPES[path.extname(file)] || 'application/octet-stream');
++    res.end(data);
++  });
++}
++
++const server = http.createServer((req, res) => {
++  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
++  let pathname = decodeURIComponent(url.pathname);
++
++  if (pathname === '/api/terminal' || pathname.startsWith('/api/terminal/')) {
++    const handler = require('./api/terminal.js');
++    Promise.resolve(handler(req, res)).catch((err) => {
++      console.error('[dev]', err);
++      if (!res.headersSent) {
++        res.statusCode = 500;
++        res.setHeader('Content-Type', 'application/json; charset=utf-8');
++        res.end(JSON.stringify({ error: 'Falha interna.' }));
++      }
++    });
++    return;
++  }
++
++  if (pathname === '/') pathname = '/index.html';
++  if (pathname.endsWith('/')) pathname += 'index.html';
++
++  sendStatic(res, pathname);
++});
++
++server.listen(PORT, '127.0.0.1', () => {
++  console.log(`Maquininha: http://127.0.0.1:${PORT}`);
++});
+diff --git a/maquininha/sql/010_maquininha.sql b/maquininha/sql/010_maquininha.sql
+new file mode 100644
+index 0000000..bbbe067
+--- /dev/null
++++ b/maquininha/sql/010_maquininha.sql
+@@ -0,0 +1,296 @@
++-- =============================================================
++-- Maquininha Simulator - Etapa 08A: terminais e pagamentos simulados
++-- Arquivo: maquininha/sql/010_maquininha.sql
++-- Banco: o MESMO projeto Supabase do Supermercado Simulator.
++-- Requisito: sql/001 a 009 ja executados (users, supermarkets, sales).
++-- Como executar: Supabase > SQL Editor > cole tudo > Run.
++-- Nao apaga nem altera dados existentes. Pode rodar mais de uma vez.
++--
++-- Nenhum dado real de cartao entra aqui: marca, final e senha sao
++-- simulados pelo proprio terminal. Nada e cobrado de ninguem.
++--
++-- O que este arquivo cria:
++--   - public.terminals               credencial de cada maquininha
++--   - public.terminal_pairing_codes  codigo temporario de vinculacao
++--   - public.terminal_payments       cobrancas simuladas (historico)
++--   - funcoes de apoio: create_terminal_code, revoke_terminal,
++--     list_terminals
++--
++-- O que ele NAO faz:
++--   - Nao altera products, stock, sales, receipts nem users.
++--   - Nao cria outro banco nem outro projeto Supabase.
++--   - Nao usa o id da partida como credencial.
++-- =============================================================
++begin;
++
++-- -------------------------------------------------------------
++-- 1. terminals: a credencial propria de cada maquininha
++--    O token do aparelho nunca e gravado: fica so o hash SHA-256.
++--    Revogar = status 'revoked'. Nao volta a funcionar.
++-- -------------------------------------------------------------
++create table if not exists public.terminals (
++  id             uuid primary key default gen_random_uuid(),
++  supermarket_id uuid        not null references public.supermarkets (id) on delete restrict,
++  label          text        not null,
++  token_hash     text        not null unique,
++  status         text        not null default 'active',
++  created_by     uuid        references public.users (id) on delete set null,
++  created_at     timestamptz not null default now(),
++  last_seen_at   timestamptz not null default now(),
++  revoked_at     timestamptz,
++
++  constraint terminals_label_check check (char_length(btrim(label)) between 2 and 40),
++  constraint terminals_status_check check (status in ('active', 'revoked')),
++  constraint terminals_token_check check (token_hash ~ '^[0-9a-f]{64}$')
++);
++
++comment on table  public.terminals is 'Maquininhas vinculadas a uma partida. O token do aparelho fica so como hash SHA-256.';
++comment on column public.terminals.label is 'Nome visivel da maquininha, por exemplo "Caixa 1".';
++comment on column public.terminals.status is 'active: pode cobrar. revoked: bloqueada, nao volta a funcionar.';
++comment on column public.terminals.token_hash is 'SHA-256 (hex) do token enviado pelo aparelho. O token em si nunca e gravado.';
++
++create index if not exists terminals_store_idx
++  on public.terminals (supermarket_id, status);
++
++-- -------------------------------------------------------------
++-- 2. terminal_pairing_codes: codigo temporario de vinculacao
++--    Gerado no supermercado, usado uma vez, com prazo curto.
++--    O codigo tambem fica so como hash.
++-- -------------------------------------------------------------
++create table if not exists public.terminal_pairing_codes (
++  id               uuid primary key default gen_random_uuid(),
++  supermarket_id   uuid        not null references public.supermarkets (id) on delete cascade,
++  code_hash        text        not null,
++  created_by       uuid        references public.users (id) on delete set null,
++  created_at       timestamptz not null default now(),
++  expires_at       timestamptz not null,
++  used_at          timestamptz,
++  used_terminal_id uuid        references public.terminals (id) on delete set null,
++
++  constraint terminal_pairing_code_check check (code_hash ~ '^[0-9a-f]{64}$')
++);
++
++comment on table  public.terminal_pairing_codes is 'Codigos temporarios de 6 digitos para vincular uma maquininha a uma partida. Uso unico.';
++comment on column public.terminal_pairing_codes.code_hash is 'SHA-256 (hex) do codigo. O codigo em texto nunca e gravado.';
++
++create index if not exists terminal_pairing_codes_store_idx
++  on public.terminal_pairing_codes (supermarket_id, expires_at desc);
++
++-- Dois codigos iguais nao podem valer ao mesmo tempo na mesma partida.
++create unique index if not exists terminal_pairing_codes_active_key
++  on public.terminal_pairing_codes (supermarket_id, code_hash)
++  where used_at is null;
++
++-- -------------------------------------------------------------
++-- 3. terminal_payments: cobrancas simuladas (historico)
++--    sale_id fica reservado para a integracao futura com o PDV.
++--    origin diz quem pediu a cobranca: o proprio terminal ou o caixa.
++-- -------------------------------------------------------------
++create table if not exists public.terminal_payments (
++  id             uuid primary key default gen_random_uuid(),
++  supermarket_id uuid          not null references public.supermarkets (id) on delete restrict,
++  terminal_id    uuid          not null references public.terminals (id) on delete restrict,
++  request_id     uuid          not null,
++  amount         numeric(14,2) not null,
++  method         text          not null,
++  entry_mode     text          not null,
++  installments   integer       not null default 1,
++  status         text          not null,
++  auth_code      text,
++  decline_reason text,
++  card_brand     text,
++  card_last4     text,
++  sale_id        uuid,
++  origin         text          not null default 'terminal',
++  created_at     timestamptz   not null default now(),
++
++  constraint terminal_payments_amount_check check (amount > 0 and amount < 1000000000),
++  constraint terminal_payments_method_check check (method in ('credit', 'debit')),
++  constraint terminal_payments_entry_check check (entry_mode in ('contactless', 'chip')),
++  constraint terminal_payments_installments_check check (installments between 1 and 12),
++  constraint terminal_payments_status_check check (status in ('approved', 'declined')),
++  constraint terminal_payments_origin_check check (origin in ('terminal', 'pdv')),
++  constraint terminal_payments_reason_check
++    check (decline_reason is null or char_length(decline_reason) <= 200),
++  constraint terminal_payments_auth_check
++    check (auth_code is null or auth_code ~ '^[0-9]{6}$'),
++  constraint terminal_payments_request_key unique (supermarket_id, request_id)
++);
++
++comment on table  public.terminal_payments is 'Cobrancas simuladas da maquininha. Nenhum valor real e cobrado.';
++comment on column public.terminal_payments.request_id is 'Chave de reenvio. O mesmo pedido devolve o mesmo resultado, sem duplicar.';
++comment on column public.terminal_payments.sale_id is 'Reservado para a integracao futura com o PDV. Fica nulo nesta etapa.';
++comment on column public.terminal_payments.card_brand is 'Marca simulada. Nunca vem de um cartao real.';
++
++create index if not exists terminal_payments_terminal_idx
++  on public.terminal_payments (terminal_id, created_at desc);
++create index if not exists terminal_payments_store_idx
++  on public.terminal_payments (supermarket_id, created_at desc);
++
++-- O resultado de uma cobranca nao muda. So sale_id e origin podem ser
++-- preenchidos depois, pela integracao com o PDV.
++create or replace function public.terminal_payments_guard()
++returns trigger language plpgsql set search_path = '' as $$
++begin
++  if tg_op = 'DELETE' then
++    raise exception 'PAGAMENTO_IMUTAVEL';
++  end if;
++  if (to_jsonb(new) - 'sale_id' - 'origin') <> (to_jsonb(old) - 'sale_id' - 'origin') then
++    raise exception 'PAGAMENTO_IMUTAVEL';
++  end if;
++  return new;
++end;
++$$;
++
++drop trigger if exists terminal_payments_no_change on public.terminal_payments;
++create trigger terminal_payments_no_change
++  before update or delete on public.terminal_payments
++  for each row execute function public.terminal_payments_guard();
++
++-- -------------------------------------------------------------
++-- 4. Codigo temporario de vinculacao
++--    Uso no SQL Editor (ate a etapa 08C ligar isso ao PDV):
++--      select public.create_terminal_code('<id da partida>', null, 10);
++--    Devolve o codigo de 6 digitos em texto. So o hash fica gravado.
++-- -------------------------------------------------------------
++create or replace function public.create_terminal_code(
++  p_supermarket uuid,
++  p_user        uuid default null,
++  p_minutes     integer default 10
++)
++returns text
++language plpgsql
++security definer
++set search_path = ''
++as $$
++declare
++  v_code    text;
++  v_minutes integer := greatest(least(coalesce(p_minutes, 10), 60), 1);
++  v_hash    text;
++begin
++  if p_supermarket is null then
++    raise exception 'PARTIDA_INVALIDA';
++  end if;
++
++  perform 1 from public.supermarkets
++   where id = p_supermarket and status = 'active'
++   for share;
++  if not found then
++    raise exception 'PARTIDA_INATIVA';
++  end if;
++
++  -- Limpeza oportunista: codigos vencidos e nao usados nao servem mais.
++  delete from public.terminal_pairing_codes
++   where supermarket_id = p_supermarket
++     and used_at is null
++     and expires_at < now();
++
++  -- Codigo de 6 digitos, unico entre os codigos validos da partida.
++  loop
++    v_code := lpad((floor(random() * 1000000))::integer::text, 6, '0');
++    v_hash := encode(extensions.digest(v_code, 'sha256'), 'hex');
++    exit when not exists (
++      select 1 from public.terminal_pairing_codes c
++       where c.supermarket_id = p_supermarket
++         and c.used_at is null
++         and c.code_hash = v_hash);
++  end loop;
++
++  insert into public.terminal_pairing_codes
++    (supermarket_id, code_hash, created_by, expires_at)
++  values
++    (p_supermarket, v_hash, p_user, now() + make_interval(mins => v_minutes));
++
++  return v_code;
++end;
++$$;
++
++comment on function public.create_terminal_code(uuid, uuid, integer) is
++  'Cria um codigo temporario de 6 digitos para vincular uma maquininha. Devolve o codigo em texto; o banco guarda so o hash.';
++
++-- -------------------------------------------------------------
++-- 5. Revogar uma maquininha
++--    Uso: select public.revoke_terminal('<id da maquininha>');
++-- -------------------------------------------------------------
++create or replace function public.revoke_terminal(p_terminal uuid)
++returns boolean
++language plpgsql
++security definer
++set search_path = ''
++as $$
++begin
++  update public.terminals
++     set status = 'revoked', revoked_at = now()
++   where id = p_terminal and status = 'active';
++  return found;
++end;
++$$;
++
++comment on function public.revoke_terminal(uuid) is
++  'Revoga a credencial de uma maquininha. Devolve true quando revogou agora.';
++
++-- -------------------------------------------------------------
++-- 6. Listar maquininhas de uma partida (sem token, sem hash)
++--    Uso: select public.list_terminals('<id da partida>');
++-- -------------------------------------------------------------
++create or replace function public.list_terminals(p_supermarket uuid)
++returns jsonb
++language sql
++stable
++security definer
++set search_path = ''
++as $$
++  select coalesce(jsonb_agg(jsonb_build_object(
++      'id', t.id,
++      'label', t.label,
++      'status', t.status,
++      'createdAt', t.created_at,
++      'lastSeenAt', t.last_seen_at,
++      'revokedAt', t.revoked_at
++    ) order by t.created_at desc), '[]'::jsonb)
++  from public.terminals t
++  where t.supermarket_id = p_supermarket;
++$$;
++
++comment on function public.list_terminals(uuid) is
++  'Lista as maquininhas de uma partida. Nunca devolve token nem hash.';
++
++-- -------------------------------------------------------------
++-- 7. Acesso somente pelo backend (chave secreta = service_role)
++-- -------------------------------------------------------------
++alter table public.terminals               enable row level security;
++alter table public.terminal_pairing_codes  enable row level security;
++alter table public.terminal_payments       enable row level security;
++
++revoke all on table public.terminals, public.terminal_pairing_codes, public.terminal_payments
++  from public, anon, authenticated;
++
++grant select, insert, update on table public.terminals              to service_role;
++grant select, insert, update on table public.terminal_pairing_codes to service_role;
++grant select, insert, update on table public.terminal_payments      to service_role;
++
++revoke all on function public.create_terminal_code(uuid, uuid, integer)
++  from public, anon, authenticated;
++revoke all on function public.revoke_terminal(uuid)
++  from public, anon, authenticated;
++revoke all on function public.list_terminals(uuid)
++  from public, anon, authenticated;
++revoke all on function public.terminal_payments_guard()
++  from public, anon, authenticated;
++
++grant execute on function public.create_terminal_code(uuid, uuid, integer) to service_role;
++grant execute on function public.revoke_terminal(uuid)                     to service_role;
++grant execute on function public.list_terminals(uuid)                      to service_role;
++
++commit;
++
++-- Faz a API do Supabase enxergar as funcoes novas sem esperar.
++notify pgrst, 'reload schema';
++
++-- =============================================================
++-- Conferencia (opcional)
++-- =============================================================
++-- select public.create_terminal_code((select id from public.supermarkets where status = 'active' limit 1), null, 10);
++-- select public.list_terminals((select id from public.supermarkets where status = 'active' limit 1));
++-- select id, label, status, created_at, last_seen_at from public.terminals order by created_at desc;
++-- select id, amount, method, status, created_at from public.terminal_payments order by created_at desc limit 20;
+diff --git a/maquininha/vercel.json b/maquininha/vercel.json
+new file mode 100644
+index 0000000..289efdf
+--- /dev/null
++++ b/maquininha/vercel.json
+@@ -0,0 +1,10 @@
++{
++  "$schema": "https://openapi.vercel.sh/vercel.json",
++  "framework": null,
++  "headers": [
++    {
++      "source": "/api/(.*)",
++      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
++    }
++  ]
++}
