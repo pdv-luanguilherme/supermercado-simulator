@@ -1,0 +1,3618 @@
+diff --git a/api/receipts.js b/api/receipts.js
+new file mode 100644
+index 0000000..4128c62
+--- /dev/null
++++ b/api/receipts.js
+@@ -0,0 +1,80 @@
++'use strict';
++
++// Comprovantes internos de venda (nao e documento fiscal).
++// GET  /api/receipts?supermarketId&view=list[&q&from&to&page]
++// GET  /api/receipts?supermarketId&sale=<numero da venda>
++// GET  /api/receipts?supermarketId&view=settings
++// POST /api/receipts  { action: 'footer', supermarketId, footer }
++// A partida vem SEMPRE do cookie, revalidada no servidor.
++
++const { json, readJson } = require('../lib/http');
++const { getSessionUser } = require('../lib/auth');
++const { resolveCurrent, accessRole } = require('../lib/supermarkets');
++const receipts = require('../lib/receipts');
++
++module.exports = async function handler(req, res) {
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Método não permitido.' });
++  }
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Não autenticado.' });
++
++    const current = await resolveCurrent(req, user);
++    if (!current.supermarket) {
++      return json(res, 403, {
++        error: 'Escolha um supermercado ativo ao qual você tenha acesso.', reason: current.reason
++      });
++    }
++    const storeId = current.supermarket.id;
++
++    let body = {};
++    if (req.method === 'POST') {
++      try {
++        body = await readJson(req, 10_000);
++      } catch (err) {
++        return json(res, 400, { error: 'Dados inválidos.' });
++      }
++    }
++    const params = new URL(req.url, 'http://local').searchParams;
++    const asked = req.method === 'GET' ? params.get('supermarketId') : body.supermarketId;
++    if (asked !== storeId) {
++      return json(res, 409, { error: 'O supermercado selecionado mudou em outra aba. Atualize a página.' });
++    }
++
++    if (req.method === 'GET') {
++      if (params.get('view') === 'settings') {
++        const role = await accessRole(user, storeId);
++        const data = await receipts.settings(storeId);
++        return json(res, 200, { ...data, canEdit: user.role === 'global_admin' || role === 'admin' });
++      }
++      if (params.get('sale') !== null) {
++        const number = receipts.parseNumber(params.get('sale') || '');
++        if (!number) return json(res, 400, { error: 'Número de venda inválido.' });
++        const receipt = await receipts.get(storeId, number);
++        if (!receipt) return json(res, 404, { error: 'Comprovante não encontrado nesta partida.' });
++        return json(res, 200, { receipt });
++      }
++      return json(res, 200, await receipts.list(storeId, params));
++    }
++
++    if (body.action === 'footer') {
++      const role = await accessRole(user, storeId);
++      if (user.role !== 'global_admin' && role !== 'admin') {
++        return json(res, 403, { error: 'Somente administradores da partida podem mudar a mensagem.' });
++      }
++      if (body.footer !== undefined && typeof body.footer !== 'string') {
++        return json(res, 400, { error: 'Mensagem inválida.' });
++      }
++      return json(res, 200, await receipts.saveFooter(storeId, body.footer || ''));
++    }
++    return json(res, 400, { error: 'Ação desconhecida.' });
++  } catch (err) {
++    console.error('[receipts]', err.message);
++    return json(res, 500, {
++      error: 'Falha interna. Nada foi alterado. Confira se o sql/009 foi executado.'
++    });
++  }
++};
+diff --git a/lib/receipts.js b/lib/receipts.js
+new file mode 100644
+index 0000000..25bc5bb
+--- /dev/null
++++ b/lib/receipts.js
+@@ -0,0 +1,67 @@
++'use strict';
++
++// Comprovantes internos de venda. O conteudo e montado no banco (sql/009)
++// a partir da venda gravada; aqui so se confere formato e acesso.
++
++const { db } = require('./db');
++
++const FOOTER_MAX = 200;
++const PAGE_SIZE = 20;
++const METHODS = ['cash', 'pix', 'debit', 'credit'];
++
++function cleanFooter(value) {
++  if (typeof value !== 'string') return '';
++  return value.replace(/\s+/g, ' ').trim().slice(0, FOOTER_MAX);
++}
++
++function parseNumber(value) {
++  if (typeof value !== 'string' || !/^\d{1,15}$/.test(value)) return null;
++  const number = Number(value);
++  return Number.isSafeInteger(number) && number > 0 ? number : null;
++}
++
++function parseDate(value) {
++  if (!value) return null;
++  const date = new Date(value);
++  return Number.isNaN(date.getTime()) ? null : date.toISOString();
++}
++
++async function list(storeId, params) {
++  const page = Math.min(Math.max(parseInt(params.get('page'), 10) || 1, 1), 10000);
++  const from = parseDate(params.get('from'));
++  const to = parseDate(params.get('to'));
++  const { data, error } = await db().rpc('list_sale_receipts', {
++    p_supermarket: storeId,
++    p_query: (params.get('q') || '').trim().slice(0, 60),
++    p_from: from, p_to: to, p_page: page, p_page_size: PAGE_SIZE
++  });
++  if (error) throw new Error(`listar comprovantes: ${error.message}`);
++  return data;
++}
++
++async function get(storeId, number) {
++  const { data, error } = await db().rpc('get_sale_receipt', {
++    p_supermarket: storeId, p_number: number
++  });
++  if (error) throw new Error(`ler comprovante: ${error.message}`);
++  return data || null;
++}
++
++async function settings(storeId) {
++  const { data, error } = await db().from('store_settings')
++    .select('receipt_footer').eq('supermarket_id', storeId).maybeSingle();
++  if (error) throw new Error(`ler configuracao: ${error.message}`);
++  return { footer: data && data.receipt_footer ? data.receipt_footer : '' };
++}
++
++async function saveFooter(storeId, text) {
++  const footer = cleanFooter(text);
++  const { data, error } = await db().from('store_settings')
++    .upsert({ supermarket_id: storeId, receipt_footer: footer || null,
++      updated_at: new Date().toISOString() }, { onConflict: 'supermarket_id' })
++    .select('receipt_footer').maybeSingle();
++  if (error) throw new Error(`salvar mensagem: ${error.message}`);
++  return { footer: data && data.receipt_footer ? data.receipt_footer : '' };
++}
++
++module.exports = { FOOTER_MAX, METHODS, PAGE_SIZE, cleanFooter, parseNumber, list, get, settings, saveFooter };
+diff --git a/package.json b/package.json
+index 5637b53..e556bb4 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check public/pagamento.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check lib/receipts.js && node --check api/receipts.js && node --check public/pagamento.js && node --check public/recibo.js && node --check public/comprovante.js && node --check public/comprovantes.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/app.html b/public/app.html
+index 092ff18..fb989d2 100644
+--- a/public/app.html
++++ b/public/app.html
+@@ -4,7 +4,11 @@
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+-  <title>Supermercado - Supermercado Simulator</title>
++  <title>Painel - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/apple-touch-icon.png b/public/apple-touch-icon.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..0eb8dafa8997a910472280972085336361d2ea32
+GIT binary patch
+literal 2342
+zcmcImc{r5q9v<5;mN2#=%U~=~l96nU8AJAD`DU!yVi2hrS&BYmCR-CJCFL7KL@_w_
+z-K0o~(Lymq8U|S+bYyg1=ew@+*ZJrCasGJT`?{a|{@vI8yx03&*PG$$a!Nu}Q4|CM
+zN!Z(A+yJcKTOwfKY54|x3;;fY+bJ}NF?etuAcA2iXA}rjn=Q5zC<JgwjGY$&1lrfL
+zxA^)ll!t&oB5n2<lt;Y(QsH={ucvJ9y24L29UW0px|$6}52wCA+z^)$q*RU>z8i$k
+z8jXkH;5ZSt%)>&9Lb<~4NMMS5`=56@^M&E*INkJ<>FSwkByQ?9@#}*SJp0OQ$Y#jq
+zxuiLt)ho5lbuV`=4Vp!+#D;PoQ}py;xc!%Yr%K(u#UhD94wvWrFOW%hyl&!&u2G{4
+z$w9qcVgDU$hJ0gJVq$xiuSB$*9}ivm?U+H9SHZHAd>jX>3{L;C)wOxGVXLF(!vJ<=
+zb6|${uv{hoT7_c5#S4+jalCvx{4hWEtcdslKa?<YQ{!|z(g+M~Wfoa{TpPfw$~CKM
+z)~ADCf$j(jcb(v5C}jE2*c^_u0AxbVRVlmcpCoM`QO2i)w0oz;HHp?%;fB0V<A33G
+zyN6=eGbm&&VQg=|QFUT&sUU~?0IRQw(7kt){XS93(Mvl{!;>ejiGXqazjhvKVyb$)
+zdLs{U25<M*Cie4Ir=GzK`harkjERQB<Edv&q9?oFy*AQ<76|&@r=8rotL@<u^EhVx
+z29>M@GG0iL%)Wx=fWu7LzQG!FNc`7AuhV60i#EjQLVa^fuPs_h7>mM|LGAp^n{KhL
+zGt2BDNudgCL$<Fwj7}wuC+K#}HWa<iU0~a4Yu2BMaf~~6C`C!NW9YRp96F}65J3bY
+z9zB0*WZS^DAgIwL+{Qi}kTEdzCKl$fdb<Vg>3O)+nBQMp9Zs~v2j3V}S$*_MsIjq@
+zvpkzG1Btrf=JIx$m8^TN*ITn5=AdIzbIToVQlbPMlgbw(3OPas!+d|U%I{(A?eNw&
+zlpm~VItrN`fLrdwTBDWJ`zp-pMF`4>1z|{(2z$+MIw;Wj>v4Os%A}>gvZX2Za8ipe
+zkGF#SP{bb@_(mp6tco_h>#M~&W7RKBI3y%_HD20zKK7FGFy*g=nU7X*hFJR2?p0gX
+zk`+=hcF8t7yI3L}DeFshJl{isdUAPn!hUnbeLM3u29lT6PE028^^X_F@f)Am<!#QV
+z`K&bcJY}*QDrKCx&NFfFwqtEf|K#*#jLde0Mw;(Xu8q5c<g|=4p1n<Yk=?cPjiXV(
+zSISC%da5bj6p~yFDXjZy<>d4@A-G*93y+?=s)H%N8Lc%;2AfvD{TOp`U3v#2r`Ue%
+zck7~eZui9Wn)!wAYtn3tg5vqYhvhCw#4_*Bn8}SJ5mR%mEh5pmB9=NQfBty5cs|NW
+z75S|S)@%qz3{uE~yCAl)ph+2da`&Uk=%=xt8(W{-|Gm*`?T^=!TC$E)W@hQqnWLYR
+zX3Tt)PJEwZz~T+H5yzcmIf7<bxCAa=M$u<1bL~rZ*RKAT<`h%<85zA-RAu*H?L+$T
+zSu*&9$`c(US5h+#>)<5H+x?V1@wue9=%a<<Y*J{&QC-AkkQ@iRDaIbsm(!y3$}|+S
+zb681It;}LO1yi5+P)ct?m`y^;X5lZd(&v?|mO(GQ1&ytgqjl)W)Y5^MNg<<^to((2
+z5<l$DJV~E~P#<m>9o0jKSeAP{8>xh&+w5Bw!vehVH)4Tn#_SPU+L~j~Qo`xhXTcdh
+z<!#rwH(%T`d4~?pGS);uRKO1DIWPT?0`JhNth23J%qu-XJn;dssPBz<zAPZvpk9kP
+z6R?2}^v64s`e5~U^ytapS;~m!&#78(q`*2bCL!-k8Vznp2Fs$;Tu4Aim8Tm<MN(!z
+zil7Ycvf>x@KNiERU_|8YsqI&pgE$6_kHS(TLM`U<UHkVKl|{cjwO=Y`RH_j$Y7n`3
+zoNsfElZwwS^ThGwM*m-Vpq`Z+TRiZFfXf9pp~tnnT?n&+6S*&?I!j;smGtAPX?%Hm
+zDf#giNAbr-fEYjpXLZW#sEY$#psh6fn5de{ZdathAv%hSf;*F{_lOzY7&584XOZ!~
+zJvCkPe&|mZ;GAhaZhIPvyHq!SdrBXWWees798g@LqW9YeTt%zwS0@9X(15SEKyXF5
+z>_1z2Lpl^NT}j`$P%sRTs{r||YUB0+mZ)-~t9@<q9e<>NH~rUrLG1fe^FXScBH4wc
+zw@~r}NDxytgD|)%^1#Us6Y<%e!<PC$8*eV_alFk|4bU|L=mX9wCg93xd>t&hd7vm#
+zUs<9^!JEgWrj?GC4U0*<U*aM=dDB<iQ=e0%6w~t1VG?qBE5nVK@lU1EP0Z9c!?y{O
+z3iVmPQ<1xtMnef*NHK&1o|#Qv21VE&)V4_rS;`ZWJXP9Qtv`EE0I~$q9WmDs4|hm(
+z{YO4QU-QSIQ7X0GpEMa+WYQKKL2Ghx0DMZ2jxnM6tq}hsDE--o{1D6biUMQ@H+j}l
+zn2~52&5<X#pk^rh3Z+(LD?S@V8P0hi{P9G7u(Ym;8ZeM)D@ILwf)etNo?)m8WSKsG
+zG>n$~GBR<~qbcTZme!frbi@_hyx7+rG^iV1&q}rME{MSN|4rhl%SHTAh&bMU+<+;Z
+zDz8}CbdDYQXon#WOc#Ggr*$5ybPp&|=QM!;gB(>s(L9tF4QtZa$QukAtiZRk0yL^>
+ze5(uqyA`?`x;=93`5I;2YX}3_k3$nBxM~49#E$N^lMbKG)#VeMH0uRa?i}R|SJ+Zy
+zxf6FctGwh1Hz{NWUx{P6=QxfliW^ACvBRS%WO<MOFTA)GsLNmA6n-@b__qPs+qhsD
+I=m65c0Aiyx7ytkO
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/comprovante.html b/public/comprovante.html
+new file mode 100644
+index 0000000..0495008
+--- /dev/null
++++ b/public/comprovante.html
+@@ -0,0 +1,70 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <meta name="theme-color" content="#0e3b2c">
++  <title>Comprovante de venda - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
++  <link rel="stylesheet" href="/style.css">
++  <link rel="stylesheet" href="/pdv.css">
++</head>
++<body class="shell-pdv receipt-page">
++  <main class="receipt-main">
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando comprovante...</strong>
++      <span class="meta">Buscando os dados registrados desta venda.</span>
++    </div>
++    <p id="message" class="message" role="alert" hidden></p>
++    <div class="head-actions receipt-error-actions">
++      <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
++      <a id="to-history" class="btn ghost" href="/comprovantes.html" hidden data-icon="history">Ver histórico de comprovantes</a>
++    </div>
++
++    <div id="content" hidden>
++      <section class="receipt-toolbar" aria-label="Ações do comprovante">
++        <div class="receipt-toolbar-info">
++          <p class="pdv-eyebrow">Comprovante interno</p>
++          <h1 id="receipt-heading">Comprovante de venda</h1>
++          <p class="meta">Não é NF-e, NFC-e ou documento fiscal.</p>
++        </div>
++        <div class="receipt-tools">
++          <div class="segmented" role="group" aria-label="Formato do comprovante">
++            <button type="button" id="fmt-thermal" class="ghost small" aria-pressed="true" data-icon="receipt">Térmico 80 mm</button>
++            <button type="button" id="fmt-a4" class="ghost small" aria-pressed="false" data-icon="file">Folha A4</button>
++          </div>
++          <button type="button" id="print" class="ghost" data-icon="printer" disabled>Imprimir</button>
++          <button type="button" id="preview-pdf" class="ghost" data-icon="eye" disabled>Visualizar PDF</button>
++          <button type="button" id="download-pdf" class="pdv-primary" data-icon="download" disabled>Baixar PDF</button>
++        </div>
++      </section>
++
++      <div class="receipt-stage">
++        <div id="receipt-loading" class="receipt-skeleton" role="status">
++          <span class="spinner" aria-hidden="true"></span>
++          <span>Carregando comprovante...</span>
++        </div>
++        <div id="receipt-paper-host" class="receipt-paper-host" hidden></div>
++      </div>
++    </div>
++  </main>
++
++  <dialog id="pdf-dialog" class="dialog dialog-pdf" aria-labelledby="pdf-dialog-title">
++    <div class="pdf-dialog-bar">
++      <strong id="pdf-dialog-title">Prévia do PDF</strong>
++      <button type="button" class="ghost small" id="pdf-download" data-icon="download">Baixar PDF</button>
++    </div>
++    <iframe id="pdf-frame" title="Prévia do comprovante em PDF"></iframe>
++  </dialog>
++
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/recibo.js"></script>
++  <script src="/comprovante.js"></script>
++</body>
++</html>
+diff --git a/public/comprovante.js b/public/comprovante.js
+new file mode 100644
+index 0000000..2280458
+--- /dev/null
++++ b/public/comprovante.js
+@@ -0,0 +1,107 @@
++'use strict';
++
++// Visualizacao do comprovante interno de uma venda registrada.
++
++let store = null;
++let receipt = null;
++let format = 'thermal';
++let pdfUrl = null;
++
++const saleNumber = new URLSearchParams(location.search).get('venda') || '';
++
++function paint() {
++  if (!receipt) return;
++  const data = Receipt.normalize(receipt);
++  $('receipt-paper-host').innerHTML = Receipt.html(data, format);
++  $('receipt-heading').textContent = `Comprovante da venda nº ${data.sale.number}`;
++  $('fmt-thermal').setAttribute('aria-pressed', String(format === 'thermal'));
++  $('fmt-a4').setAttribute('aria-pressed', String(format === 'a4'));
++  document.title = `Comprovante nº ${data.sale.number} - Supermercado Simulator`;
++}
++
++function setPaperLoading(open) {
++  $('receipt-loading').hidden = !open;
++  $('receipt-paper-host').hidden = open;
++  for (const id of ['print', 'preview-pdf', 'download-pdf']) $(id).disabled = open || !receipt;
++}
++
++function setToolsBusy(on) {
++  for (const id of ['print', 'preview-pdf', 'download-pdf']) {
++    $(id).disabled = Boolean(on) || !receipt;
++  }
++  $('preview-pdf').setAttribute('aria-busy', String(on));
++}
++
++async function load() {
++  if (!/^\d{1,15}$/.test(saleNumber)) {
++    $('to-history').hidden = false;
++    throw new Error('Número da venda não informado ou inválido.');
++  }
++  setPaperLoading(true);
++  showMessage('');
++  try {
++    const params = new URLSearchParams({ supermarketId: store.id, sale: saleNumber });
++    const data = await api(`/api/receipts?${params}`);
++    receipt = data.receipt;
++  } catch (err) {
++    $('to-history').hidden = false;
++    receipt = null;
++    throw err;
++  } finally {
++    setPaperLoading(false);
++  }
++  paint();
++}
++
++function closePdf() {
++  const dialog = $('pdf-dialog');
++  if (dialog.open) dialog.close();
++  if (pdfUrl) {
++    URL.revokeObjectURL(pdfUrl);
++    pdfUrl = null;
++  }
++  $('pdf-frame').removeAttribute('src');
++}
++
++async function previewPdf() {
++  if (!receipt) return;
++  setToolsBusy(true);
++  try {
++    // Deixa o navegador pintar o estado de carregamento antes de montar o PDF.
++    await new Promise((resolve) => setTimeout(resolve, 0));
++    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
++    pdfUrl = URL.createObjectURL(Receipt.pdfBlob(receipt, format));
++    $('pdf-frame').src = pdfUrl;
++    $('pdf-dialog').showModal();
++  } catch (err) {
++    showMessage('Não foi possível gerar o PDF. Tente de novo.');
++  } finally {
++    setToolsBusy(false);
++  }
++}
++
++$('fmt-thermal').addEventListener('click', () => { format = 'thermal'; paint(); });
++$('fmt-a4').addEventListener('click', () => { format = 'a4'; paint(); });
++
++$('print').addEventListener('click', () => {
++  if (!receipt) return;
++  Receipt.print(receipt, format);
++});
++$('preview-pdf').addEventListener('click', previewPdf);
++$('download-pdf').addEventListener('click', () => {
++  if (!receipt) return;
++  setToolsBusy(true);
++  Receipt.downloadPdf(receipt, format);
++  setToolsBusy(false);
++});
++$('pdf-download').addEventListener('click', () => {
++  if (receipt) Receipt.downloadPdf(receipt, format);
++});
++$('pdf-dialog').addEventListener('close', closePdf);
++
++const start = () => openStorePage(async (sm) => {
++  store = sm;
++  await load();
++});
++$('retry').addEventListener('click', start);
++start().catch(() => { $('to-history').hidden = !$('message').hidden; });
+diff --git a/public/comprovantes.html b/public/comprovantes.html
+new file mode 100644
+index 0000000..6565773
+--- /dev/null
++++ b/public/comprovantes.html
+@@ -0,0 +1,103 @@
++<!DOCTYPE html>
++<html lang="pt-BR">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="robots" content="noindex">
++  <meta name="theme-color" content="#0e3b2c">
++  <title>Comprovantes de venda - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
++  <link rel="stylesheet" href="/style.css">
++  <link rel="stylesheet" href="/pdv.css">
++</head>
++<body class="shell-pdv receipts-page">
++  <main class="receipts-main">
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando comprovantes...</strong>
++      <span class="meta">Consultando as vendas registradas nesta partida.</span>
++    </div>
++    <p id="message" class="message" role="alert" hidden></p>
++    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
++
++    <div id="content" hidden>
++      <header class="receipts-head">
++        <div>
++          <p class="pdv-eyebrow">Histórico</p>
++          <h1>Comprovantes de venda</h1>
++          <p class="meta">Consulte, imprima ou baixe o PDF dos comprovantes internos desta partida.</p>
++        </div>
++        <div class="head-actions">
++          <a class="btn ghost" href="/pdv.html" data-icon="cart">Abrir PDV</a>
++        </div>
++      </header>
++
++      <section class="pdv-panel receipts-filters" aria-label="Filtros do histórico">
++        <div class="field">
++          <label for="r-search">Buscar</label>
++          <input id="r-search" type="search" maxlength="60" autocomplete="off"
++                 placeholder="Número da venda ou operador">
++        </div>
++        <div class="field">
++          <label for="r-from">De</label>
++          <input id="r-from" type="date">
++        </div>
++        <div class="field">
++          <label for="r-to">Até</label>
++          <input id="r-to" type="date">
++        </div>
++      </section>
++
++      <section class="pdv-panel receipts-list-panel" aria-label="Lista de comprovantes">
++        <div id="list-loading" class="skeleton-list" hidden aria-hidden="true">
++          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++        </div>
++        <div class="table-wrap receipts-table-wrap" id="table-wrap">
++          <table class="receipts-table">
++            <thead>
++              <tr>
++                <th>Venda</th><th>Data e hora</th><th>Operador</th><th class="num">Itens</th>
++                <th>Pagamento</th><th class="num">Total</th><th class="num">Troco</th><th>Ações</th>
++              </tr>
++            </thead>
++            <tbody id="rows"></tbody>
++          </table>
++        </div>
++        <p id="empty" class="pdv-empty" hidden></p>
++        <div class="pager">
++          <button id="prev" class="ghost small" type="button" data-icon="back">Anterior</button>
++          <span id="count" class="meta"></span>
++          <button id="next" class="ghost small" type="button">Próxima</button>
++        </div>
++      </section>
++
++      <section class="pdv-panel receipt-settings" id="settings" hidden aria-labelledby="settings-title">
++        <header class="pdv-panel-head">
++          <div>
++            <h2 id="settings-title">Mensagem final do comprovante</h2>
++            <p class="meta">Aparece no rodapé dos próximos comprovantes desta partida.</p>
++          </div>
++        </header>
++        <form id="footer-form" class="receipt-settings-form">
++          <div class="field">
++            <label for="footer-text">Mensagem (até 200 caracteres)</label>
++            <input id="footer-text" maxlength="200" autocomplete="off" placeholder="Ex.: Obrigado pela preferência!">
++          </div>
++          <button type="submit" id="footer-save" class="pdv-primary" data-icon="check">Salvar mensagem</button>
++          <p id="footer-message" class="message" role="alert" hidden></p>
++        </form>
++      </section>
++    </div>
++  </main>
++
++  <script src="/shell.js"></script>
++  <script src="/common.js"></script>
++  <script src="/comprovantes.js"></script>
++</body>
++</html>
+diff --git a/public/comprovantes.js b/public/comprovantes.js
+new file mode 100644
+index 0000000..e212f58
+--- /dev/null
++++ b/public/comprovantes.js
+@@ -0,0 +1,157 @@
++'use strict';
++
++// Historico de comprovantes da partida atual. A lista e os comprovantes vem
++// do banco, sempre filtrados pelo supermarket_id da sessao.
++
++const MONEY = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++const METHOD_NAMES = { cash: 'Dinheiro', pix: 'PIX', debit: 'Débito', credit: 'Crédito' };
++
++let store = null;
++let page = 1;
++let request = 0;
++let timer = null;
++
++function element(tag, text, className) {
++  const el = document.createElement(tag);
++  if (text !== undefined) el.textContent = text;
++  if (className) el.className = className;
++  return el;
++}
++
++const dateTime = (iso) => {
++  const date = new Date(iso);
++  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('pt-BR');
++};
++
++// Inicio do dia no fuso do navegador; "ate" inclui o dia inteiro.
++function day(value, add) {
++  if (!value) return '';
++  const date = new Date(`${value}T00:00:00`);
++  date.setDate(date.getDate() + add);
++  return date.toISOString();
++}
++
++function row(receipt) {
++  const tr = element('tr');
++  const number = element('td');
++  number.append(element('strong', `nº ${receipt.number}`));
++  const methods = element('td');
++  const chips = element('div', undefined, 'chips');
++  const list = Array.isArray(receipt.methods) ? receipt.methods : [];
++  for (const method of list) chips.append(element('span', METHOD_NAMES[method] || method, 'chip'));
++  if (!list.length) chips.append(element('span', '-', 'meta-cell'));
++  methods.append(chips);
++
++  const actions = element('td');
++  const link = element('a', undefined, 'btn primary-btn small');
++  link.href = `/comprovante.html?venda=${encodeURIComponent(receipt.number)}`;
++  link.innerHTML = `${Shell.icon('receipt')}<span>Ver comprovante</span>`;
++  actions.append(link);
++
++  tr.append(
++    number,
++    element('td', dateTime(receipt.createdAt)),
++    element('td', receipt.operator || '-'),
++    element('td', String(receipt.itemCount), 'num'),
++    methods,
++    element('td', MONEY.format(Number(receipt.total)), 'num strong'),
++    element('td', Number(receipt.change) > 0 ? MONEY.format(Number(receipt.change)) : '-', 'num'),
++    actions);
++  return tr;
++}
++
++function setListLoading(on) {
++  $('list-loading').hidden = !on;
++  $('table-wrap').classList.toggle('is-loading', on);
++}
++
++async function load() {
++  const current = ++request;
++  const from = $('r-from').value;
++  const to = $('r-to').value;
++  if (from && to && from > to) throw new Error('A data inicial é posterior à data final.');
++  setListLoading(true);
++  try {
++    const params = new URLSearchParams({
++      supermarketId: store.id, q: $('r-search').value,
++      from: day(from, 0), to: day(to, 1), page: String(page)
++    });
++    const data = await api(`/api/receipts?${params}`);
++    if (current !== request) return;
++
++    const last = Math.max(1, Math.ceil(data.total / data.pageSize));
++    if (page > last) { page = last; return load(); }
++
++    showMessage('');
++    $('rows').replaceChildren(...data.receipts.map(row));
++    $('empty').hidden = data.total > 0;
++    $('empty').textContent = $('r-search').value || from || to
++      ? 'Nenhum comprovante encontrado com esses filtros.'
++      : 'Nenhuma venda concluída nesta partida ainda.';
++    $('table-wrap').hidden = data.total === 0;
++    $('count').textContent = `${data.total} comprovante(s) - página ${page} de ${last}`;
++    $('prev').disabled = page <= 1;
++    $('next').disabled = page >= last;
++  } finally {
++    if (current === request) setListLoading(false);
++  }
++}
++
++function reload() {
++  load().catch((err) => {
++    setListLoading(false);
++    showMessage(err.message);
++  });
++}
++
++$('r-search').addEventListener('input', () => {
++  clearTimeout(timer);
++  timer = setTimeout(() => { page = 1; reload(); }, 300);
++});
++for (const id of ['r-from', 'r-to']) {
++  $(id).addEventListener('change', () => { page = 1; reload(); });
++}
++$('prev').addEventListener('click', () => { page -= 1; reload(); });
++$('next').addEventListener('click', () => { page += 1; reload(); });
++
++// Mensagem final configuravel (somente administradores da partida).
++async function loadSettings() {
++  try {
++    const data = await api(`/api/receipts?${new URLSearchParams({ supermarketId: store.id, view: 'settings' })}`);
++    if (!data.canEdit) return;
++    $('footer-text').value = data.footer || '';
++    $('settings').hidden = false;
++  } catch (err) {
++    // Sem permissao de leitura ou falha: a lista continua funcionando.
++  }
++}
++
++$('footer-form').addEventListener('submit', async (event) => {
++  event.preventDefault();
++  const button = $('footer-save');
++  if (button.disabled) return;
++  button.disabled = true;
++  const original = button.innerHTML;
++  button.innerHTML = `<span class="spinner small" aria-hidden="true"></span><span>Salvando...</span>`;
++  showMessage('', false, $('footer-message'));
++  try {
++    const data = await api('/api/receipts', {
++      action: 'footer', supermarketId: store.id, footer: $('footer-text').value
++    });
++    $('footer-text').value = data.footer || '';
++    showMessage('Mensagem salva. Ela vale para os próximos comprovantes.', true, $('footer-message'));
++  } catch (err) {
++    showMessage(err.message, false, $('footer-message'));
++  } finally {
++    button.disabled = false;
++    button.innerHTML = original;
++  }
++});
++
++const start = () => openStorePage(async (sm) => {
++  store = sm;
++  await load();
++  loadSettings();
++});
++$('retry').addEventListener('click', start);
++start();
+diff --git a/public/estoque.html b/public/estoque.html
+index 494f6a6..1527b86 100644
+--- a/public/estoque.html
++++ b/public/estoque.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Estoque - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/favicon-32.png b/public/favicon-32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd05ccb92978219b25c9f6a4a838d9d7e2eaf997
+GIT binary patch
+literal 705
+zcmV;y0zUnTP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F800001b5ch_0Itp)
+z=>Px#1ZP1_K>z@;j|==^1poj532;bRa{vGi!vFvd!vV){sAK>D0#->xK~z{rV|cts
+z>i<Au26O>><AHYo2=H0y?B}!A`A=W0eVxHxo`ZqUQab`ul5V(yf!A7lIu;3vu|rMr
+z|M=yt|Etd|`Corw1sK~@#G$C+wbI$nz-z5@9$hmfSk%SjfAZ>1xTP=*a)_j-1&Uf;
+zEA96T=mt=Ng&Yk27w(;jVL1p#FKWV255iP+fO~5ehQ%P9wPhkWWYE=vFjXA@vIyOB
+zkk4^h4#F4?=vzGJKQegu?CJlgiaZRB*sxZD_kW|zU~ouS7DwT=7=|$%aOu`{6bFF7
+z;d7@jG*Sy=I6%zN_`g?9A{b}3R)Zbz{pSy`IJ#PDU<?PK;}4%dp$7=b02GZuMHv`o
+z6XgI<@KXa!UAYLuY@!^{K6e_}fKyj4!lQ;13=2U}bfTM0lmkFP2LhmAM3*Ckbwb?W
+zApl~d%Y!gM2gtfx5;O!Ch9zQrjwk2<5Qb&V#QIVUIed7@)(v2NAR1i`hKX{(-1RHL
+z2H{FbxG>1)Ab>0WL6|59z=9GK66kWcFfs8D!bCX$*)UQ8zW68F0U&(y!98@di2{V8
+zjc5nJis+8{Gr$#AKw%n2o=2CrP6)v;2OSgb01yV{0(?FrB##Y)nq>FU1##i}>HTmE
+z*6iL!vOEU1()kW@z;X-;99Y%Y0i35nhMPqBk}Qvbt+bDWTEztz67<4WI{gg%_WA;R
+zRyxlyBx#MUbiVVO>nnhJM*P;=4j2k(jCrke6Tp_k0H2MP2VFwKO6NO<<uCw^j($+$
+nz|cq`hIWAF^H}O=AlnH5u%eS0Kn(FV00000NkvXXu0mjfz#l9~
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/favicon.ico b/public/favicon.ico
+new file mode 100644
+index 0000000000000000000000000000000000000000..160cb2f67ef8c9879cc6da41bc34a95408941644
+GIT binary patch
+literal 2162
+zcmbW1dpy(oAICr2?83%&&|KnJs)IA<^p!+6jLC9NVrfQU%9@bmQclEX60$gPbU`lF
+zp<I$E)@>VI)zHOVZpkG|CYKfaP3NEAAHT=%@%a7z_<Y`v*Zci>fByJ9U!OMsFn|CA
+z0#HU05WoOf4*(#M{?TGM0QJfo1pT8wA^=EK0U*WA)mdFlUrl*beH)ERS4QOxfPg_M
+zcO#j?Um0K#bY}-pAvG9P3Kb4zI|YCn>DX`nNTpT{qj^ODpi#fHV2=-#1SlJfw^1n`
+zHaqr3-=&S&tv=U3t$kkg&Adx5S(c^9Og%dN#GKVv)9NMVl*{sU%M3nF_10NTJYXNz
+zKGzgn9&wS^=JIum&>_So%%wvi$C5?50hr%&VUM1KlrQ$$9_>^V6yb0$NICu&2G8DJ
+z)Cq^|t-xhHy@KV&gPa9FvUqt2LD<hi1oZqOzV*rWu<k=rNMHT%4h2@21Kk4>-wi1v
+zV>jR#PE2(|#5xptZc&ClC-}H0gG>R`eO4fGO^;B6p%Shx?Cy^!hTcKAbHeZ+&g`>*
+z2|qwMlD0+;e!|JUNyND#GwdPc5v(f*8szk{*hs|8C2Rs@dd<G&)G7QU#>OVSxsdA3
+z%~qLQvaUV1&BdD6z8Ut2aENb(09CGrNA^sX7Av0+Y;$s@RyeQ{{sRn>vP}98BjVVx
+zX{Gp|VZa$nFqqEYVJPhPq9S3(26;yTX3}ePeE4ST{0_ge<9TA=i+o-aeG`1=nb6t<
+zUYmE!Mxtu!4ae<Min*b3MQM}yykEROQn$;ap|GUC=4FReq$KsDkL7CS>xb{+r^Z}s
+zuRyr)<jcj#RBvDM#4K(E<(6>50Jo^~F)zh`1IBqxki-oy@rdHa1QU}Ul5%U<#x?=X
+zZ}`wILr{h33D0Oc?4=>m)fm~mdDw1k^xXKUq9k=QPS9S-NSKYk^qdt&V-lVFYjl$=
+z48lfRqqNan(Gs3@bnHGG`{yll4?JCsbvd^fe8b6wVSJ^H&^w5QLl+F<^X&@Jn5RHn
+zKylL3-LEwS+$MJ-e)p-v)Q1!qG}|84Z|Cmx{8e%(NgIcyxJ4G_Y|ld2Q_%1N7WM4P
+z#3+aEz7=5arA9tPK|c}h)?BBeleBto>}it`KuBW0P@>0eh>d>Qs?Iu2()ZCwN(mQr
+ze<6!e{Vudx=*cjNOJ1a$GewIMG_^HH!fPRm&v*%S1L%P0u={f+oiI|YOuQxXW(qv9
+zNDzn?rH-7Qw-ha7*!$~mz36=Qwkt*qp$)Yr00A`wkF{O7DqWp_Az-!zdAMIbx)6qK
+z9e=yEYBTEA%Xy7(Q8-T3fcd5kmRn3o%AwAmF;C}}SEuv6A0l-%rzMPy3%GAHa(JxL
+znii`L2+AYx%W^)DxiMS6wRURgss*O~Q68x!%B~0bf^4*pgT!TcQ_>Iw1gGQN21L!Y
+z6-h_9?`6!fKvI_~s4U9Vv&Vg28Z!UQz{+_8pzj9ugwLP+e+-P^FBv${apJrmO`Bry
+zc-BI)Wu@ubR8!S~(A8!}cYVaCRy9IJi315xVl(Dy?8r0Y8&vAg$5Il^*A*5OkglQs
+zBpIotlweL9%lTOpsyp6uhgR>2o|(9aJGU)k-X3el+a_#!P&a>^6Zhc!z2)qn01Gl(
+zTVC*bZVf3U>uP`Mk74r3sp&tZE)2EYac_%-nec~Z4do(_d)KV?29{;HePKS(`_?TV
+zDN3$jmpGcaRXCUam0VHtDhXmXyVZ};?|3zyxKuXrp1bW8%OrTb>v497g-txGBH>yv
+zKG4zPYP&};>iEEXlxMdJHI3;lHo9ME({SfZ+1F81oytu9piW)fdSSM^$CjDAU{g5e
+zA}Z%p!;SS7*R@XAnxbeav6gt~t4!<7o_Lc&OuN;~M&xfi(KAE!J$^1NNY?E_F`b@%
+z(yKbkvdvn@NvHDfeVcSDwaQL^t*9UTnRI?E!0-NXc3sHyTf<vnJ>C`RMg#-3_PX9r
+z1{*_(rL;a`1>81nkvb@?Lh$eH$%n$0g}onJtsjx?zbtS`fwWd)Yju43c180ay8$Cv
+zev(%VQd_H51TU*}Ay{b@phoBF2%2E(&DIqMM`qMRV^b@+chVn?+F0&i(|ft@vzY`=
+zA4ZMC*2c%(OyOiAhaO+gpBetzVVa06sLX>0G$E{W%{p7!UexSNM3Pu4p?XJ5##Ul`
+zR!!P{Da2p_GpI3xUhPACUdxWVeZUMRb<}X$-o>U!cfU7L@Up;oOLpN%;2ra#dHiJ+
+z^Mh$!2=TXfLAC)?Ml@A$-R|y9v~1IE-zV?vGKhW8J?%{Pe=lJREVuTusfXic31038
+zU{XYR^LuLruNw5t2!2T}yftFutD?!>89n|~W!82jR+{xCCbN4f$KoAab|Q@wD(K;m
+zbF^}I5aQRU8H?)pqM!Wk^~EO4#qj)!5sK=IrNq1YcfIb#I$2fEP8XWeki{$P$Fv%H
+zv1KAhxm(tSfSX%NqpdrSl;p`&2R@;G@^cq3@dq=IycUjcvV6ENl}>D93<a91j}<L{
+z5mS|1kvF8z*--1XmTz4i*O3by3Zjay;C?kxsET%#y6^hUkVCE|O4Z)3edj@K`}@Gj
+z4*34JR?&^mK6o}cM!k~y^K*w^K5Bd>V8R_FLX~wbHEBVCZO;Ze8T$F`c$h^ODs6!a
+JJOA&${a-znp!om*
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/favicon.svg b/public/favicon.svg
+new file mode 100644
+index 0000000..d5fe69d
+--- /dev/null
++++ b/public/favicon.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
++  <rect width="64" height="64" rx="14" fill="#0e3b2c"/>
++  <rect x="0" y="0" width="64" height="6" rx="3" fill="#e3a21a"/>
++  <path d="M38 20c1-9 11-11 17-10-1 8-9 13-17 10z" fill="#7fd0a8"/>
++  <path d="M10 22h7l5 22h25l4-16H20" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
++  <circle cx="26" cy="50" r="3.4" fill="#fff"/>
++  <circle cx="42" cy="50" r="3.4" fill="#fff"/>
++</svg>
+diff --git a/public/historico.html b/public/historico.html
+index 61bef50..cf5fe5c 100644
+--- a/public/historico.html
++++ b/public/historico.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Histórico de estoque - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/importar.html b/public/importar.html
+index 9b4be40..0b8de02 100644
+--- a/public/importar.html
++++ b/public/importar.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Importar planilha - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/index.html b/public/index.html
+index 1943eb4..3ce1ee7 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Entrar - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="login">
+diff --git a/public/pagamento.html b/public/pagamento.html
+index fde9799..82f15fd 100644
+--- a/public/pagamento.html
++++ b/public/pagamento.html
+@@ -4,79 +4,160 @@
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+-  <title>Recebimento - Supermercado Simulator</title>
++  <meta name="theme-color" content="#0e3b2c">
++  <title>Recebimento - PDV - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
++  <link rel="stylesheet" href="/pdv.css">
+ </head>
+-<body class="shell">
+-  <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++<body class="shell-pdv pay-page">
++  <main class="pay-main">
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Abrindo o recebimento...</strong>
++      <span class="meta">Conferindo os itens e os preços da venda.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
++
+     <div id="content" hidden>
+ 
+-      <section id="checkout" class="pay" hidden>
+-        <p class="meta">Pagamento simulado. Nenhuma cobrança real é feita.</p>
+-        <div class="pay-total"><span>Total da compra</span><output id="total"></output></div>
+-        <button id="toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="summary"></button>
+-        <ul id="summary" class="pay-list" hidden></ul>
++      <section id="checkout" class="pay-layout" hidden>
++        <aside class="pdv-panel pay-order" aria-labelledby="order-title">
++          <header class="pdv-panel-head">
++            <div>
++              <h2 id="order-title">Resumo da compra</h2>
++              <p class="meta">Pagamento simulado. Nenhuma cobrança real é feita.</p>
++            </div>
++          </header>
++          <div class="pay-order-body">
++            <button id="toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="summary"></button>
++            <ul id="summary" class="pay-list" hidden></ul>
++          </div>
++          <div class="pay-order-total">
++            <span>Total da compra</span>
++            <output id="total" aria-live="polite">R$ 0,00</output>
++          </div>
++        </aside>
++
++        <section class="pdv-panel pay-panel" aria-labelledby="pay-title">
++          <header class="pdv-panel-head">
++            <div>
++              <h2 id="pay-title">Recebimento</h2>
++              <p class="meta">Escolha a forma de pagamento e confira o valor recebido.</p>
++            </div>
++          </header>
++          <form id="form" novalidate autocomplete="off" class="pay-form">
++            <fieldset id="fields">
++              <legend class="sr-only">Forma de pagamento</legend>
++              <div class="pay-methods" id="methods">
++                <button type="button" class="pay-method" data-method="cash" aria-pressed="true" data-icon="banknote"><span>Dinheiro</span></button>
++                <button type="button" class="pay-method" data-method="pix" aria-pressed="false" data-icon="qr"><span>PIX</span></button>
++                <button type="button" class="pay-method" data-method="debit" aria-pressed="false" data-icon="card"><span>Débito</span></button>
++                <button type="button" class="pay-method" data-method="credit" aria-pressed="false" data-icon="card"><span>Crédito</span></button>
++              </div>
++
++              <div id="cash-box" class="field pay-cash">
++                <label for="cash">Valor recebido em dinheiro</label>
++                <div class="pay-input-wrap">
++                  <span class="pay-prefix" aria-hidden="true">R$</span>
++                  <input id="cash" inputmode="decimal" placeholder="0,00">
++                </div>
++              </div>
++
++              <div id="electronic" class="pay-sim" hidden>
++                <strong id="sim-title"></strong>
++                <div class="field">
++                  <label for="value">Valor nesta forma</label>
++                  <div class="pay-input-wrap">
++                    <span class="pay-prefix" aria-hidden="true">R$</span>
++                    <input id="value" inputmode="decimal">
++                  </div>
++                </div>
++                <div class="head-actions">
++                  <button type="button" id="approve"></button>
++                  <button type="button" class="ghost danger" id="decline">Simular recusa</button>
++                </div>
++              </div>
++
++              <p id="result" class="message" role="status" hidden></p>
++              <ul id="payments" class="pay-list" hidden></ul>
++
++              <div class="pay-balance" role="status">
++                <span id="received"></span>
++                <strong id="balance"></strong>
++              </div>
++              <p id="pay-message" class="message" role="alert" hidden></p>
++
++              <div class="pay-actions">
++                <button type="button" class="ghost" id="cancel" data-icon="back">Cancelar e voltar ao PDV</button>
++                <button type="button" class="ghost danger" id="discard" hidden>Descartar tentativa</button>
++                <button type="submit" id="finish" class="pdv-primary" data-icon="check">Concluir venda (F2)</button>
++              </div>
++            </fieldset>
++          </form>
++        </section>
++      </section>
++
++      <section id="done" class="pay-done-wrap" hidden>
++        <div class="pdv-panel pay-done-card">
++          <header class="pay-done-head">
++            <span class="pay-done-icon" data-icon="check" aria-hidden="true"></span>
++            <div>
++              <p class="pdv-eyebrow">Venda registrada</p>
++              <h1 id="done-title" tabindex="-1">Venda concluída</h1>
++              <output id="done-total"></output>
++            </div>
++          </header>
++
++          <dl id="done-data" class="pay-data"></dl>
+ 
+-        <form id="form" novalidate autocomplete="off">
+-          <fieldset id="fields">
+-            <legend>Forma de pagamento</legend>
+-            <div class="pay-methods" id="methods">
+-              <button type="button" class="ghost" data-method="cash" aria-pressed="true">Dinheiro</button>
+-              <button type="button" class="ghost" data-method="pix" aria-pressed="false">PIX</button>
+-              <button type="button" class="ghost" data-method="debit" aria-pressed="false">Débito</button>
+-              <button type="button" class="ghost" data-method="credit" aria-pressed="false">Crédito</button>
++          <section class="pay-receipt-box" aria-labelledby="receipt-title">
++            <div class="pay-receipt-head">
++              <div>
++                <h2 id="receipt-title">Comprovante de venda</h2>
++                <p class="meta">Comprovante interno. Consulte, imprima ou baixe o PDF.</p>
++              </div>
+             </div>
+-            <div id="cash-box">
+-              <label for="cash">Valor recebido em dinheiro</label>
+-              <input id="cash" inputmode="decimal" placeholder="0,00">
++            <div id="receipt-loading" class="inline-loading" role="status" hidden>
++              <span class="spinner small" aria-hidden="true"></span>
++              <span>Gerando comprovante...</span>
+             </div>
+-            <div id="electronic" class="pay-sim" hidden>
+-              <strong id="sim-title"></strong>
+-              <label for="value">Valor nesta forma</label>
+-              <input id="value" inputmode="decimal">
+-              <div class="head-actions">
+-                <button type="button" id="approve"></button>
+-                <button type="button" class="ghost danger" id="decline">Simular recusa</button>
++            <p id="receipt-message" class="message" role="alert" hidden></p>
++            <button type="button" id="receipt-retry" class="ghost small" hidden data-icon="refresh">Tentar gerar de novo</button>
++            <div class="pay-receipt-actions">
++              <a id="view-receipt" class="btn primary-btn" href="#" data-icon="receipt">Ver comprovante</a>
++              <button type="button" id="print-receipt" class="ghost" data-icon="printer" disabled>Imprimir</button>
++              <button type="button" id="pdf-receipt" class="ghost" data-icon="download" disabled>Baixar PDF</button>
++              <div class="pay-format-field">
++                <label for="receipt-format" class="sr-only">Formato do comprovante</label>
++                <select id="receipt-format">
++                  <option value="thermal">Térmico (80 mm)</option>
++                  <option value="a4">Folha A4</option>
++                </select>
+               </div>
+             </div>
+-            <p id="result" class="message" role="status" hidden></p>
+-            <ul id="payments" class="pay-list" hidden></ul>
+-          </fieldset>
++          </section>
++
++          <button id="details-toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="details">Ver detalhes da venda</button>
++          <ul id="details" class="pay-list" hidden></ul>
+ 
+-          <div class="pay-balance" role="status">
+-            <span id="received"></span>
+-            <strong id="balance"></strong>
+-          </div>
+-          <p id="pay-message" class="message" role="alert" hidden></p>
+           <div class="pay-actions">
+-            <button type="button" class="ghost" id="cancel">Cancelar e voltar ao PDV</button>
+-            <button type="button" class="ghost danger" id="discard" hidden>Descartar tentativa</button>
+-            <button type="submit" id="finish">Concluir venda (F2)</button>
++            <button type="button" class="ghost" id="to-pdv" data-icon="back">Voltar ao PDV</button>
++            <a class="btn ghost" href="/comprovantes.html" data-icon="history">Histórico de comprovantes</a>
++            <button type="button" id="new-sale" class="pdv-primary" data-icon="cart">Nova venda</button>
+           </div>
+-        </form>
+-      </section>
+-
+-      <section id="done" class="pay" hidden>
+-        <div class="pay-done">
+-          <span aria-hidden="true">✓</span>
+-          <h1 id="done-title" tabindex="-1">Venda concluída</h1>
+-          <output id="done-total"></output>
+-        </div>
+-        <dl id="done-data" class="pay-data"></dl>
+-        <button id="details-toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="details">Ver detalhes da venda</button>
+-        <ul id="details" class="pay-list" hidden></ul>
+-        <div class="pay-actions">
+-          <button type="button" class="ghost" id="to-pdv">Voltar ao PDV</button>
+-          <button type="button" id="new-sale">Nova venda</button>
+         </div>
+       </section>
+     </div>
+   </main>
++
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/recibo.js"></script>
+   <script src="/pagamento.js"></script>
+ </body>
+ </html>
+diff --git a/public/pagamento.js b/public/pagamento.js
+index 1606eb3..e812280 100644
+--- a/public/pagamento.js
++++ b/public/pagamento.js
+@@ -14,6 +14,9 @@ let cart = null;
+ let method = 'cash';
+ let approved = []; // PIX e cartoes aprovados: { method, cents }
+ let saving = false;
++let receipt = null;
++let receiptNumber = null;
++let receiptRequest = 0;
+ 
+ const brl = (cents) => money.format(cents / 100);
+ 
+@@ -24,6 +27,10 @@ function element(tag, text, className) {
+   return el;
+ }
+ 
++function setButtonLabel(button, iconName, label) {
++  button.innerHTML = `${Shell.icon(iconName)}<span>${label}</span>`;
++}
++
+ // "50", "50,5", "1.234,56". Devolve centavos, null se vazio, NaN se invalido.
+ function cents(text) {
+   const raw = text.replace(/R\$|\s/g, '');
+@@ -83,7 +90,8 @@ function render() {
+   $('received').textContent = received ? `Recebido: ${brl(received)}` : '';
+   $('balance').textContent = difference < 0 ? `Falta ${brl(-difference)}`
+     : difference > 0 ? `Troco ${brl(difference)}` : 'Valor completo';
+-  $('balance').className = difference < 0 ? 'low' : '';
++  $('balance').className = difference < 0 ? 'pay-missing low'
++    : difference > 0 ? 'pay-change' : 'pay-exact';
+   showMessage(error, false, $('pay-message'));
+   $('finish').disabled = saving || Boolean(error) || difference < 0;
+ }
+@@ -102,7 +110,7 @@ function choose(next) {
+     $('sim-title').textContent = pix ? 'PIX SIMULADO: não há QR Code nem transferência.'
+       : `${NAMES[method]} SIMULADO: nenhuma operadora é consultada.`;
+     $('value').value = ((Math.max(total - received, 0)) / 100).toFixed(2).replace('.', ',');
+-    $('approve').textContent = pix ? 'Confirmar PIX simulado' : 'Simular aprovação';
++    setButtonLabel($('approve'), 'check', pix ? 'Confirmar PIX simulado' : 'Simular aprovação');
+     $('decline').hidden = pix;
+   }
+   render();
+@@ -123,6 +131,38 @@ function approve() {
+   render();
+ }
+ 
++// ---------- Comprovante ----------
++
++function setReceiptLoading(open) {
++  $('receipt-loading').hidden = !open;
++  $('receipt-retry').hidden = true;
++  if (open) {
++    $('print-receipt').disabled = true;
++    $('pdf-receipt').disabled = true;
++  }
++}
++
++async function loadReceipt(number) {
++  const current = ++receiptRequest;
++  receipt = null;
++  setReceiptLoading(true);
++  showMessage('', false, $('receipt-message'));
++  try {
++    const params = new URLSearchParams({ supermarketId: store.id, sale: String(number) });
++    const data = await api(`/api/receipts?${params}`);
++    if (current !== receiptRequest) return;
++    receipt = data.receipt;
++    $('print-receipt').disabled = false;
++    $('pdf-receipt').disabled = false;
++  } catch (err) {
++    if (current !== receiptRequest) return;
++    showMessage(`Não foi possível gerar o comprovante. ${err.message}`, false, $('receipt-message'));
++    $('receipt-retry').hidden = false;
++  } finally {
++    if (current === receiptRequest) $('receipt-loading').hidden = true;
++  }
++}
++
+ // ---------- Conclusao ----------
+ 
+ function showDone(sale) {
+@@ -138,7 +178,6 @@ function showDone(sale) {
+   $('done-total').textContent = money.format(sale.total);
+   const rows = [
+     ['Venda', `nº ${sale.number}`],
+-    ['Identificador', sale.id],
+     ['Data e hora', new Date(sale.createdAt).toLocaleString('pt-BR')],
+     ['Operador', sale.operator],
+     ['Pagamento', sale.payments.map((p) => `${NAMES[p.method]} ${money.format(p.received)}`).join(' + ')],
+@@ -148,6 +187,10 @@ function showDone(sale) {
+   $('done-data').replaceChildren(...rows.flatMap(([k, v]) => [element('dt', k), element('dd', v)]));
+   $('details').replaceChildren(...sale.items.map((i) => lineItem(
+     `${amount.format(i.quantity)} ${i.unit} x ${money.format(i.price)} - ${i.name}`, money.format(i.subtotal))));
++
++  receiptNumber = sale.number;
++  $('view-receipt').href = `/comprovante.html?venda=${encodeURIComponent(sale.number)}`;
++  loadReceipt(sale.number);
+   $('done-title').focus();
+ }
+ 
+@@ -155,7 +198,7 @@ function showDone(sale) {
+ function setPending(open, canDiscard) {
+   $('fields').disabled = open;
+   $('discard').hidden = !(open && canDiscard);
+-  $('finish').textContent = open ? 'Reenviar a mesma venda (F2)' : 'Concluir venda (F2)';
++  setButtonLabel($('finish'), 'check', open ? 'Reenviar a mesma venda (F2)' : 'Concluir venda (F2)');
+   if (open) $('finish').disabled = saving;
+ }
+ 
+@@ -166,6 +209,7 @@ async function send(attempt) {
+   saving = true;
+   $('finish').disabled = true;
+   $('fields').disabled = true;
++  $('finish').innerHTML = `<span class="spinner small" aria-hidden="true"></span><span>Concluindo venda...</span>`;
+   try {
+     // Gravado ANTES de enviar: se a resposta se perder, da para conferir.
+     sessionStorage.setItem(pendingKey, JSON.stringify(attempt));
+@@ -269,6 +313,19 @@ document.addEventListener('keydown', (event) => {
+   event.preventDefault();
+   $('form').requestSubmit();
+ });
++
++$('print-receipt').addEventListener('click', () => {
++  if (!receipt) return;
++  Receipt.print(receipt, $('receipt-format').value);
++});
++$('pdf-receipt').addEventListener('click', () => {
++  if (!receipt) return;
++  Receipt.downloadPdf(receipt, $('receipt-format').value);
++});
++$('receipt-retry').addEventListener('click', () => {
++  if (receiptNumber !== null) loadReceipt(receiptNumber);
++});
++
+ $('discard').addEventListener('click', () => {
+   if (!window.confirm('Descartar esta tentativa de venda?')) return;
+   sessionStorage.removeItem(pendingKey);
+@@ -303,4 +360,6 @@ const start = () => openStorePage(async (sm) => {
+   }
+ });
+ $('retry').addEventListener('click', start);
+-start().then(() => { if (!$('checkout').hidden && !$('fields').disabled) $('cash').focus(); });
++start().then(() => {
++  if (!$('checkout').hidden && !$('fields').disabled) $('cash').focus();
++});
+diff --git a/public/pdv.css b/public/pdv.css
+new file mode 100644
+index 0000000..ea613e5
+--- /dev/null
++++ b/public/pdv.css
+@@ -0,0 +1,483 @@
++/* ============================================================
++   Etapa 7 - Modulo de caixa (PDV, recebimento e comprovantes)
++   Visual proprio, sem barra lateral, foco em velocidade e leitura.
++   ============================================================ */
++
++:root{
++  --pdv-bg:#e8efeb;
++  --pdv-panel:#ffffff;
++  --pdv-line:#d8e2dc;
++  --pdv-ink:#14201b;
++  --pdv-muted:#5d6d66;
++  --pdv-dark:#0c3327;
++  --pdv-shadow:0 1px 2px rgba(12,40,29,.06),0 10px 28px rgba(12,40,29,.07);
++}
++
++/* ---------- Estrutura: barra compacta, sem menu lateral ---------- */
++body.shell-pdv{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;background:var(--pdv-bg)}
++.pdv-bar{
++  flex:none;position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;
++  padding:8px clamp(12px,2vw,20px);background:linear-gradient(180deg,var(--mata),var(--pdv-dark));
++  color:#fff;border-top:4px solid var(--p,var(--verde));border-bottom:1px solid rgba(255,255,255,.08);
++}
++.pdv-brand{display:flex;align-items:center;gap:10px;min-width:0}
++.pdv-brand .sm-logo{width:38px;height:38px;flex:none;font-size:.85rem;color:#fff;background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.4);border-radius:8px}
++.pdv-brand .store-text{display:flex;flex-direction:column;min-width:0;line-height:1.2}
++.pdv-brand .store-text strong{font:700 .98rem var(--titulo);overflow-wrap:anywhere;max-width:min(46vw,340px)}
++.pdv-brand .store-text span{font-size:.75rem;color:#a9cbbb;overflow-wrap:anywhere}
++.pdv-tag{
++  font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;white-space:nowrap;
++  padding:4px 10px;border-radius:99px;background:var(--p,var(--verde));color:#fff;
++}
++.pdv-bar-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
++.pdv-clock{font-weight:600;font-size:.88rem;font-variant-numeric:tabular-nums;color:#cfe3d8;padding:0 4px}
++.pdv-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
++.pdv-bar .btn{
++  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 11px;
++  border:1px solid rgba(255,255,255,.22);border-radius:8px;background:rgba(255,255,255,.08);
++  color:#eaf4ee;font:600 .74rem 'Public Sans',system-ui,sans-serif;letter-spacing:.02em;text-decoration:none;white-space:nowrap;
++}
++.pdv-bar .btn:hover{background:rgba(255,255,255,.17);color:#fff}
++.pdv-bar .btn .icon{width:15px;height:15px}
++.pdv-bar .btn.danger{color:#ffc2bc;border-color:rgba(255,194,188,.38)}
++.pdv-bar .btn.danger:hover{background:rgba(255,120,110,.18)}
++.pdv-bar .btn.off{opacity:.55}
++
++.pdv-main,.pay-main,.receipt-main,.receipts-main{flex:1;min-height:0;width:100%;padding:18px clamp(12px,2.2vw,26px)}
++.pay-main,.receipt-main,.receipts-main{max-width:1160px;margin:0 auto}
++.receipt-main{max-width:1040px}
++.receipts-main{max-width:1120px}
++.pdv-main{padding:16px clamp(12px,2vw,24px)}
++
++/* ---------- Carregamento, spinner e esqueletos ---------- */
++.loader-card{
++  width:min(430px,100%);margin:8vh auto;padding:30px 26px;display:flex;flex-direction:column;align-items:center;gap:8px;
++  text-align:center;background:var(--pdv-panel);border:1px solid var(--pdv-line);border-radius:14px;box-shadow:var(--pdv-shadow);
++}
++.loader-card strong{font:700 1.08rem var(--titulo);color:var(--tinta)}
++.loader-card .meta{margin:0}
++.spinner{
++  display:inline-block;width:28px;height:28px;flex:none;border-radius:50%;
++  border:3px solid rgba(18,128,90,.18);border-top-color:var(--verde);animation:pdv-spin .75s linear infinite;
++}
++.spinner.small{width:15px;height:15px;border-width:2px}
++@keyframes pdv-spin{to{transform:rotate(360deg)}}
++.skeleton{
++  display:block;height:12px;border-radius:6px;
++  background:linear-gradient(90deg,#e1eae4 25%,#f2f7f4 37%,#e1eae4 63%);background-size:400% 100%;
++  animation:pdv-shimmer 1.3s ease infinite;
++}
++@keyframes pdv-shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
++.skeleton-list{padding:10px 12px}
++.skeleton-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:14px 12px;margin-bottom:8px;background:#fff;border:1px solid var(--pdv-line);border-radius:9px}
++.sk-title{width:52%;height:14px}
++.sk-sub{width:26%;height:11px}
++.inline-loading{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--pdv-muted)}
++
++@media (prefers-reduced-motion:reduce){
++  .spinner{animation-duration:2s}
++  .skeleton{animation:none}
++}
++
++/* ---------- Botoes e utilitarios do modulo ---------- */
++.pdv-primary{
++  display:inline-flex;align-items:center;justify-content:center;gap:8px;
++  min-height:46px;padding:10px 18px;border:1px solid var(--verde);border-radius:9px;
++  background:var(--verde);color:#fff;font:700 .95rem 'Public Sans',system-ui,sans-serif;cursor:pointer;
++  transition:background .14s ease,border-color .14s ease,transform .05s ease;
++}
++.pdv-primary:hover{background:var(--verde-2);border-color:var(--verde-2)}
++.pdv-primary:active{transform:translateY(1px)}
++.pdv-primary:disabled{opacity:.5;cursor:default;transform:none}
++.pdv-primary .icon{width:17px;height:17px}
++.primary-btn{
++  display:inline-flex;align-items:center;justify-content:center;gap:7px;
++  min-height:42px;padding:8px 15px;border:1px solid var(--verde);border-radius:9px;
++  background:var(--verde);color:#fff;font:700 .86rem 'Public Sans',system-ui,sans-serif;text-decoration:none;
++}
++.primary-btn:hover{background:var(--verde-2);border-color:var(--verde-2)}
++.primary-btn .icon{width:16px;height:16px}
++.primary-btn.off{opacity:.55;pointer-events:none}
++.pdv-eyebrow{margin:0;font-size:.68rem;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--cinza)}
++kbd{
++  display:inline-block;padding:1px 6px;border:1px solid var(--pdv-line);border-bottom-width:2px;border-radius:4px;
++  background:#fff;color:var(--tinta);font:600 .72rem 'Public Sans',system-ui,sans-serif;
++}
++.head-actions{display:flex;flex-wrap:wrap;gap:8px}
++.head-actions .btn,.head-actions button{display:inline-flex;align-items:center;gap:6px}
++.icon{vertical-align:middle}
++
++/* ---------- PDV: pagina e tela inicial ---------- */
++.pdv-page{height:100vh;height:100dvh;overflow:hidden}
++.pdv-page .pdv-main{display:flex;flex-direction:column;min-height:0}
++.pdv-page #content{flex:1;min-height:0;display:flex;flex-direction:column}
++
++.pdv-idle{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;padding:8px 0}
++.pdv-idle-card{
++  width:min(500px,100%);padding:32px 30px;display:flex;flex-direction:column;align-items:center;gap:6px;
++  text-align:center;background:var(--pdv-panel);border:1px solid var(--pdv-line);border-top:5px solid var(--p,var(--verde));
++  border-radius:14px;box-shadow:var(--pdv-shadow);
++}
++.pdv-idle-icon{width:64px;height:64px;display:grid;place-items:center;border-radius:50%;background:var(--folha);color:var(--verde-2);margin-bottom:4px}
++.pdv-idle-icon .icon{width:30px;height:30px}
++.pdv-idle-card h1{margin:0;font-size:1.6rem}
++.pdv-idle-card > .meta{margin:0}
++.pdv-idle-info{
++  width:100%;margin:16px 0 18px;padding:12px 14px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
++  background:var(--papel);border-radius:10px;text-align:left;
++}
++.pdv-idle-info dt{font-size:.66rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--cinza);margin-bottom:2px}
++.pdv-idle-info dd{margin:0;font-weight:600;font-size:.88rem;overflow-wrap:anywhere}
++.pdv-start-btn{width:100%;max-width:320px;min-height:54px;font-size:1.04rem}
++.pdv-shortcuts{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:12px 0 0;font-size:.78rem;color:var(--cinza)}
++
++/* ---------- PDV: area de trabalho ---------- */
++.pdv-workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(380px,.88fr);gap:16px}
++.pdv-panel{
++  display:flex;flex-direction:column;min-height:0;background:var(--pdv-panel);border:1px solid var(--pdv-line);
++  border-radius:12px;box-shadow:var(--pdv-shadow);overflow:hidden;min-width:0;
++}
++.pdv-panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:13px 18px;border-bottom:1px solid var(--pdv-line);background:#fff;flex:none}
++.pdv-panel-head h2{margin:0;font-size:1.02rem;letter-spacing:.01em}
++.pdv-panel-head .meta{margin:2px 0 0;font-size:.78rem;min-height:1em}
++.pdv-head-tools{display:flex;flex-wrap:wrap;gap:6px}
++.pdv-head-tools button{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:5px 10px;font-size:.78rem;border-radius:8px}
++.pdv-head-tools .icon{width:14px;height:14px}
++
++/* Busca */
++.pdv-search{display:flex;gap:10px;padding:14px 16px 12px;flex:none;margin:0}
++.pdv-search-field{position:relative;flex:1;min-width:0;display:flex;align-items:center}
++.pdv-search-icon{position:absolute;left:13px;top:50%;transform:translateY(-50%);display:flex;color:var(--cinza);pointer-events:none}
++.pdv-search-icon .icon{width:18px;height:18px}
++.pdv-search input{
++  width:100%;min-height:50px;margin:0;padding:10px 14px 10px 40px;font-size:1.02rem;color:var(--tinta);
++  border:1.5px solid #b9c8c0;border-radius:9px;background:#fff;transition:border-color .14s,box-shadow .14s;
++}
++.pdv-search input:focus-visible{outline:none;border-color:var(--verde);box-shadow:0 0 0 3px rgba(18,128,90,.17)}
++.pdv-search-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:50px;padding:10px 16px;border-radius:9px;font-size:.88rem;white-space:nowrap}
++.pdv-search-btn .icon{width:16px;height:16px}
++
++/* Lista de produtos */
++.pdv-results-wrap{position:relative;flex:1;min-height:0;overflow:auto;padding:10px 12px 14px;display:flex;flex-direction:column;gap:8px}
++.pdv-results{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
++.pdv-results.is-loading{opacity:.45;pointer-events:none}
++.pdv-result{
++  display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#fff;
++  border:1px solid var(--pdv-line);border-radius:10px;transition:border-color .12s,box-shadow .12s;
++}
++.pdv-result:hover{border-color:#aec6bb;box-shadow:0 3px 10px rgba(12,40,29,.06)}
++.pdv-result.is-out{background:#f8faf9;opacity:.78}
++.pdv-result-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
++.pdv-result-name{font-size:.94rem;overflow-wrap:anywhere}
++.pdv-result-meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;font-size:.76rem;color:var(--cinza)}
++.pdv-code{font-variant-numeric:tabular-nums;letter-spacing:.02em}
++.pdv-unit{padding:0 5px;border-radius:4px;background:var(--papel);font-size:.7rem;font-weight:700;color:var(--pdv-muted)}
++.pdv-stock{font-weight:600;color:#2e6b4f}
++.pdv-stock.low{color:var(--perigo)}
++.pdv-result-side{display:flex;align-items:center;gap:10px;flex:none}
++.pdv-result-price{font:700 1rem var(--titulo);font-variant-numeric:tabular-nums;white-space:nowrap}
++.pdv-add{display:inline-flex;align-items:center;gap:5px;min-height:38px;padding:6px 12px;border-radius:8px;font-size:.8rem;white-space:nowrap}
++.pdv-add .icon{width:15px;height:15px}
++
++/* Carrinho */
++.pdv-cart{
++  display:flex;flex-direction:column;min-height:0;background:var(--pdv-panel);border:1px solid var(--pdv-line);
++  border-top:4px solid var(--p,var(--verde));border-radius:12px;padding:0;box-shadow:var(--pdv-shadow);overflow:hidden;
++}
++.pdv-cart-body{flex:1;min-height:0;overflow:auto;padding:0 16px;display:flex;flex-direction:column}
++.pdv-cart #cart-message{margin:10px 16px 0}
++.pdv-lines{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
++.pdv-line{padding:12px 0;border-bottom:1px solid var(--pdv-line)}
++.pdv-line:last-child{border-bottom:0}
++.pdv-line-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
++.pdv-line-name{display:flex;flex-direction:column;gap:2px;min-width:0}
++.pdv-line-name strong{font-size:.94rem;overflow-wrap:anywhere}
++.pdv-line-meta{font-size:.76rem;color:var(--cinza)}
++.pdv-icon-btn{
++  display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-height:34px;padding:0;flex:none;
++  border:1px solid var(--pdv-line);border-radius:8px;background:#fff;color:var(--pdv-muted);
++}
++.pdv-icon-btn:hover{background:#fbeceb;border-color:#e2bcb8;color:var(--perigo)}
++.pdv-icon-btn .icon{width:15px;height:15px}
++.pdv-line-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
++.pdv-qty{display:inline-flex;align-items:center;border:1px solid var(--pdv-line);border-radius:9px;overflow:hidden;background:#fff}
++.pdv-qty button.pdv-step{
++  display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;min-height:38px;padding:0;
++  border:0;border-radius:0;background:#f4f8f6;color:var(--tinta);
++}
++.pdv-qty button.pdv-step:hover{background:var(--folha)}
++.pdv-qty .icon{width:15px;height:15px}
++.pdv-qty input{
++  width:66px;height:38px;min-height:38px;margin:0;padding:4px 6px;border:0;border-left:1px solid var(--pdv-line);
++  border-right:1px solid var(--pdv-line);border-radius:0;background:#fff;text-align:center;font-weight:700;
++  font-variant-numeric:tabular-nums;
++}
++.pdv-qty input:focus-visible{outline:2px solid var(--verde);outline-offset:-2px}
++.pdv-line-subtotal{font:700 1rem var(--titulo);font-variant-numeric:tabular-nums;white-space:nowrap}
++.pdv-line-problem{margin:8px 0 0;font-size:.8rem;font-weight:600;color:var(--perigo)}
++.pdv-line.has-problem{background:#fff8f7;margin:0 -16px;padding-left:16px;padding-right:16px}
++.pdv-line.has-problem + .pdv-line{border-top:0}
++
++/* Vazio */
++.pdv-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:28px 18px;margin:0;text-align:center;color:var(--cinza)}
++.pdv-empty p{margin:0;font-weight:600;color:var(--tinta)}
++.pdv-empty .meta{font-size:.82rem}
++.pdv-empty-icon{width:52px;height:52px;display:grid;place-items:center;border-radius:50%;background:var(--papel);color:var(--pdv-muted);margin-bottom:4px}
++.pdv-empty-icon .icon{width:24px;height:24px}
++#found-empty{flex:1}
++
++/* Total e pagar */
++.pdv-summary{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px 16px;border-top:1px solid var(--pdv-line);background:#fbfdfc}
++.pdv-summary-row{display:flex;justify-content:space-between;font-size:.82rem;color:var(--pdv-muted)}
++.pdv-summary-total{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--mata);color:#fff}
++.pdv-summary-total > span{font:600 .95rem var(--titulo);color:#c5ddd1}
++.pdv-summary-total output{font:700 clamp(1.6rem,3vw,2.1rem) var(--titulo);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
++#pdv-sale[aria-busy="true"] .pdv-summary-total{opacity:.7}
++.pdv-pay{width:100%;min-height:54px;font-size:1.04rem;margin-top:2px}
++.pdv-pay kbd{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.32);color:#fff}
++.pdv-pay .icon{width:19px;height:19px}
++
++/* Tela cheia */
++.is-fullscreen .pdv-main{padding:10px clamp(10px,1.6vw,18px)}
++.is-fullscreen .pdv-bar{padding-top:6px;padding-bottom:6px}
++.is-fullscreen .pdv-panel{border-radius:9px}
++.is-fullscreen .pdv-panel-head{padding:10px 16px}
++
++/* ---------- Recebimento (checkout) ---------- */
++.pay-layout{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:16px;align-items:start}
++.pay-order{overflow:visible}
++.pay-order-body{padding:12px 16px 6px}
++.pay-order .pay-toggle{display:inline-flex;align-items:center;gap:6px}
++.pay-list{list-style:none;margin:10px 0;padding:0;background:#fff;border:1px solid var(--pdv-line);border-radius:10px}
++.pay-list li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--pdv-line);font-size:.88rem}
++.pay-list li:last-child{border-bottom:0}
++.pay-list li span{flex:1;min-width:0;overflow-wrap:anywhere}
++.pay-list li strong{font-variant-numeric:tabular-nums;white-space:nowrap}
++.pay-order .pay-list{margin:8px 0 0;max-height:46vh;overflow:auto}
++.pay-order-total{display:flex;flex-direction:column;gap:2px;padding:14px 18px 18px;border-top:1px solid var(--pdv-line)}
++.pay-order-total span{font-size:.72rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--cinza)}
++.pay-order-total output{font:700 clamp(1.9rem,4vw,2.5rem) var(--titulo);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
++.pay-form{padding:16px 18px 18px}
++#fields{border:0;padding:0;margin:0;min-width:0}
++.pay-methods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:16px}
++.pay-methods .pay-method{
++  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
++  min-height:78px;padding:10px 8px;border:1.5px solid var(--pdv-line);border-radius:10px;
++  background:#fff;color:var(--tinta);font:600 .84rem 'Public Sans',system-ui,sans-serif;text-align:center;
++  transition:border-color .12s,background .12s,box-shadow .12s;
++}
++.pay-methods .pay-method .icon{width:21px;height:21px;color:var(--cinza)}
++.pay-methods .pay-method:hover{border-color:#9fbfae;background:#f7fbf8}
++.pay-methods .pay-method[aria-pressed="true"]{
++  background:var(--folha);border-color:var(--verde);color:var(--mata);
++  box-shadow:inset 0 0 0 1px var(--verde);
++}
++.pay-methods .pay-method[aria-pressed="true"] .icon{color:var(--verde-2)}
++.pay-cash{margin-bottom:14px}
++.pay-input-wrap{position:relative;display:flex;align-items:center}
++.pay-prefix{position:absolute;left:14px;color:var(--cinza);font-weight:700;pointer-events:none}
++.pay-input-wrap input{
++  width:100%;min-height:56px;margin:0;padding:10px 14px 10px 44px;font-size:1.5rem;font-weight:700;
++  font-variant-numeric:tabular-nums;border:1.5px solid #b9c8c0;border-radius:9px;
++}
++.pay-input-wrap input:focus-visible{outline:none;border-color:var(--verde);box-shadow:0 0 0 3px rgba(18,128,90,.17)}
++.pay-sim{border:1px dashed var(--pdv-line);border-radius:10px;padding:14px;margin-bottom:14px;background:#fbfdfc}
++.pay-sim strong{display:block;margin-bottom:10px;font-size:.86rem;color:var(--mata)}
++.pay-sim .head-actions{margin-bottom:0}
++.pay-sim .head-actions button{display:inline-flex;align-items:center;gap:6px}
++.pay-balance{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding:12px 14px;border-radius:9px;background:var(--papel);font-size:.88rem}
++.pay-balance strong{margin-left:auto;font:700 1.3rem var(--titulo);font-variant-numeric:tabular-nums}
++.pay-balance strong.pay-missing{color:var(--perigo)}
++.pay-balance strong.pay-change{color:#8a5a00}
++.pay-balance strong.pay-exact{color:var(--verde-2)}
++.pay-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
++.pay-actions > button,.pay-actions > .btn{
++  flex:1 1 180px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:7px;
++  border-radius:9px;font:600 .9rem 'Public Sans',system-ui,sans-serif;text-decoration:none;
++}
++.pay-actions .btn{background:#fff;border:1px solid #b7c5be;color:var(--tinta)}
++.pay-actions .btn:hover{background:var(--folha)}
++.pay-actions #finish{flex:2 1 240px;font-size:.98rem}
++
++/* Venda concluida */
++.pay-done-wrap{display:flex;justify-content:center;padding-bottom:24px}
++.pay-done-card{width:min(700px,100%);padding-bottom:20px;overflow:visible}
++.pay-done-head{display:flex;align-items:center;gap:16px;padding:22px 24px 10px}
++.pay-done-icon{width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--folha);color:var(--verde)}
++.pay-done-icon .icon{width:28px;height:28px;stroke-width:2.4}
++.pay-done-head h1{font-size:1.5rem;margin:0}
++.pay-done-head output{display:block;margin-top:2px;font:700 clamp(1.8rem,5vw,2.4rem) var(--titulo);font-variant-numeric:tabular-nums}
++.pay-data{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0;padding:8px 24px 16px}
++.pay-data dt{color:var(--cinza);font-size:.86rem}
++.pay-data dd{margin:0;text-align:right;font-weight:600;font-size:.9rem;overflow-wrap:anywhere}
++.pay-receipt-box{display:flex;flex-direction:column;gap:10px;margin:0 24px 16px;padding:14px 16px;border:1px solid var(--pdv-line);border-radius:10px;background:#f8fbf9}
++.pay-receipt-head h2{margin:0;font-size:1rem}
++.pay-receipt-head .meta{margin:2px 0 0;font-size:.8rem}
++.pay-receipt-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
++.pay-receipt-actions .btn,.pay-receipt-actions button{
++  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:8px 14px;
++  border-radius:8px;font-size:.84rem;text-decoration:none;
++}
++.pay-receipt-actions .icon{width:15px;height:15px}
++.pay-format-field select{width:auto;min-height:42px;margin:0;padding:6px 10px;font-size:.82rem;border-radius:8px}
++#details-toggle{margin:0 24px 8px}
++.pay-done-card > .pay-list{margin:0 24px 8px}
++.pay-done-card > .pay-actions{padding:0 24px;margin-top:8px}
++
++/* ---------- Comprovante: barra de acoes e papel ---------- */
++.receipt-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px}
++.receipt-toolbar h1{margin:2px 0 4px}
++.receipt-toolbar .meta{margin:0}
++.receipt-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
++.receipt-tools button,.receipt-tools .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:8px 14px;border-radius:8px;font-size:.84rem}
++.receipt-tools .icon{width:15px;height:15px}
++.segmented{display:inline-flex;border:1px solid var(--pdv-line);border-radius:9px;overflow:hidden;background:#fff}
++.segmented button{border:0;border-radius:0;background:transparent;min-height:40px;padding:8px 12px;color:var(--pdv-muted);font-size:.8rem;font-weight:600}
++.segmented button + button{border-left:1px solid var(--pdv-line)}
++.segmented button[aria-pressed="true"]{background:var(--folha);color:var(--mata)}
++.receipt-stage{display:flex;justify-content:center;padding:6px 0 30px}
++.receipt-skeleton{display:flex;align-items:center;gap:10px;padding:40px 20px;color:var(--cinza);font-size:.9rem}
++.receipt-paper-host{width:100%;display:flex;justify-content:center}
++.receipt-error-actions{margin-bottom:12px}
++.receipt-paper{background:#fff;color:#16221d;box-shadow:0 2px 6px rgba(10,30,22,.08),0 16px 44px rgba(10,30,22,.12);border-radius:6px}
++
++/* Termico 80 mm */
++.receipt-paper.thermal{
++  width:min(340px,100%);padding:20px 18px;font-family:ui-monospace,'Cascadia Mono','Courier New',monospace;
++  font-size:.82rem;line-height:1.44;border-top:5px solid var(--p,var(--verde));
++}
++.receipt-paper.thermal .rc-head{text-align:center;margin-bottom:8px}
++.receipt-paper .rc-store{margin:0 0 2px;font-size:1.05rem;line-height:1.25;overflow-wrap:anywhere}
++.receipt-paper.thermal .rc-store{text-transform:uppercase;letter-spacing:.02em;font-size:1.1rem}
++.rc-doc{margin:0;font-size:.76rem;font-weight:700;letter-spacing:.08em;color:#333}
++.rc-muted{margin:0;color:var(--cinza);font-size:.76rem}
++.rc-rule{border-top:1px dashed #9fb0a7;margin:8px 0}
++.rc-row{display:flex;justify-content:space-between;gap:10px;margin:2px 0}
++.rc-row span:first-child{color:#3d4b45}
++.rc-row strong,.rc-row span:last-child{text-align:right}
++.rc-total{font-size:1.12rem;font-weight:700;margin-top:4px}
++.rc-sub{font-size:.86rem;color:var(--cinza)}
++.rc-label{font-size:.72rem;font-weight:700;letter-spacing:.07em;text-align:center;margin:2px 0 6px;color:#333}
++.rc-items{list-style:none;margin:0;padding:0}
++.rc-item{padding:5px 0}
++.rc-item-name{font-weight:600;overflow-wrap:anywhere}
++.rc-item-line{display:flex;justify-content:space-between;gap:10px;color:#3d4b45}
++.rc-thanks{text-align:center;font-weight:700;margin:4px 0}
++.rc-note{text-align:center;font-size:.72rem;color:var(--cinza);margin:6px 0 0}
++
++/* A4 */
++.receipt-paper.a4{width:min(210mm,100%);padding:22mm 18mm;font-size:.9rem;line-height:1.45;border-top:6px solid var(--p,var(--verde))}
++.rc-a4-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px}
++.rc-a4-brand{display:flex;align-items:center;gap:12px;min-width:0}
++.rc-a4-logo{width:46px;height:46px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--mata);border-radius:8px;font:700 1rem var(--titulo);color:var(--mata)}
++.receipt-paper.a4 .rc-store{font-size:1.5rem;margin:0 0 2px}
++.rc-a4-doc{text-align:right;flex:none}
++.rc-a4-doc strong{display:block;font-size:.7rem;letter-spacing:.08em}
++.rc-a4-doc span{font-size:.8rem;color:var(--cinza)}
++.rc-a4-rule{border-top:2px solid var(--mata);margin:0 0 14px}
++.rc-a4-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 28px;margin:0 0 18px}
++.rc-a4-meta dt{font-size:.66rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--cinza);margin-bottom:2px}
++.rc-a4-meta dd{margin:0;font-size:.9rem;font-weight:600;overflow-wrap:anywhere}
++.rc-table{width:100%;border-collapse:collapse;margin-bottom:16px}
++.rc-table th{background:var(--folha);color:var(--mata);font-size:.66rem;letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:8px 10px;border-bottom:1px solid #b7c9c0;white-space:nowrap}
++.rc-table td{padding:9px 10px;border-bottom:1px solid var(--pdv-line);vertical-align:top}
++.rc-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
++.rc-table.compact th,.rc-table.compact td{padding:6px 8px;font-size:.78rem}
++.rc-code{display:block;font-size:.7rem;font-weight:400;color:var(--cinza)}
++.rc-a4-bottom{display:grid;grid-template-columns:1.1fr .9fr;gap:20px;align-items:start}
++.rc-a4-pay h2{font-size:.68rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--cinza);margin:0 0 8px}
++.rc-a4-totals{background:var(--papel);border-radius:8px;padding:12px 14px}
++.rc-sum-row{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:.86rem}
++.rc-sum-total{border-top:1px solid #b7c9c0;margin-top:5px;padding-top:8px;font-size:1.1rem;font-weight:700;color:var(--mata)}
++.rc-a4-thanks{margin:16px 0 0;padding:12px 14px;border:1px dashed #b7c9c0;border-radius:8px;text-align:center;font-style:italic;background:#fbfdfc}
++.rc-a4-foot{margin-top:22px;padding-top:10px;border-top:1px solid var(--pdv-line);color:var(--cinza);font-size:.68rem;text-align:center}
++.rc-a4-foot p{margin:2px 0}
++.rc-id{font-size:.64rem;word-break:break-all}
++
++/* Dialogo de previa do PDF */
++.dialog-pdf{width:min(920px,calc(100vw - 24px));max-height:94vh;padding:16px;border-top:6px solid var(--verde)}
++.dialog-pdf[open]{display:flex;flex-direction:column;gap:10px}
++.pdf-dialog-bar{display:flex;justify-content:space-between;align-items:center;gap:10px}
++.pdf-dialog-bar button{display:inline-flex;align-items:center;gap:6px}
++.dialog-pdf iframe{width:100%;height:min(70vh,680px);border:1px solid var(--pdv-line);border-radius:8px;background:#fff}
++
++/* ---------- Historico de comprovantes ---------- */
++.receipts-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}
++.receipts-head h1{margin:2px 0 4px}
++.receipts-head .meta{margin:0}
++.receipts-filters{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end;padding:14px 16px;margin-bottom:14px}
++.receipts-filters .field{margin:0}
++.receipts-filters input{margin:0}
++.receipts-list-panel{padding-bottom:14px}
++.receipts-list-panel > .skeleton-list{padding:14px 16px 4px}
++.receipts-table-wrap{padding:0 6px}
++.receipts-table{min-width:780px}
++.receipts-table th{background:#f4f8f6;color:var(--mata);font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;padding:10px 12px;white-space:nowrap}
++.receipts-table td{padding:11px 12px;vertical-align:middle;font-size:.86rem}
++.receipts-table tbody tr:hover{background:#f8fbf9}
++.receipts-table-wrap.is-loading{opacity:.4;pointer-events:none}
++.receipts-table .btn.small{min-height:34px;padding:5px 10px;font-size:.76rem}
++.receipts-table .btn .icon{width:14px;height:14px}
++.receipts-list-panel .pdv-empty{min-height:180px}
++.receipt-settings{margin-top:14px}
++.receipt-settings-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:14px 16px}
++.receipt-settings-form .field{flex:1 1 320px;margin:0}
++.receipt-settings-form input{margin:0}
++.receipt-settings-form .message{flex-basis:100%;margin:0}
++.receipt-settings-form .pdv-primary{min-height:44px}
++
++/* ---------- Responsividade ---------- */
++@media (max-width:1024px){
++  .pdv-workspace{grid-template-columns:minmax(0,1fr)}
++  .pdv-page{height:auto;min-height:100dvh;overflow:auto}
++  .pdv-page .pdv-main{overflow:visible}
++  .pdv-results-wrap{max-height:46vh}
++  .pdv-cart-body{max-height:52vh}
++}
++@media (max-width:900px){
++  .pay-layout{grid-template-columns:minmax(0,1fr)}
++  .pdv-nav{order:3;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
++  .pdv-bar-tools{order:2;margin-left:0}
++  .pdv-tag{display:none}
++  .receipt-paper.a4{padding:18px 14px}
++}
++@media (max-width:640px){
++  .pdv-idle-info{grid-template-columns:minmax(0,1fr)}
++  .pdv-panel-head{padding:11px 12px}
++  .pdv-search{padding:10px 12px}
++  .pdv-search-btn span{display:none}
++  .pdv-search-btn{padding:10px 12px}
++  .pdv-cart-body{padding:0 12px}
++  .pdv-line.has-problem{margin:0 -12px;padding-left:12px;padding-right:12px}
++  .pdv-summary{padding:12px}
++  .pay-methods{grid-template-columns:repeat(2,minmax(0,1fr))}
++  .pay-done-head{padding:18px 16px 8px}
++  .pay-data{padding:6px 16px 14px}
++  .pay-receipt-box{margin:0 16px 14px}
++  .pay-done-card > .pay-actions,#details-toggle,.pay-done-card > .pay-list{margin-left:0;margin-right:0}
++  .pay-done-card > .pay-actions,#details-toggle{margin-left:16px;margin-right:16px}
++  .pay-done-card > .pay-actions{padding:0}
++  .receipt-tools{width:100%}
++  .receipt-tools .segmented{flex:1 1 100%}
++  .segmented button{flex:1;justify-content:center}
++  .rc-a4-head{flex-direction:column;gap:8px}
++  .rc-a4-doc{text-align:left}
++  .rc-a4-bottom{grid-template-columns:minmax(0,1fr)}
++  .receipts-filters{grid-template-columns:1fr 1fr}
++  .receipts-filters .field:first-child{grid-column:1/-1}
++  .pdf-dialog-bar{flex-wrap:wrap}
++  .receipt-paper.thermal{width:100%;max-width:340px}
++}
++
++/* Impressao direta da pagina de comprovante: somente o papel */
++@media print{
++  body.receipt-page{display:block!important;height:auto!important;min-height:0!important;overflow:visible!important;background:#fff}
++  body.receipt-page .pdv-bar,
++  body.receipt-page .receipt-toolbar,
++  body.receipt-page #message,
++  body.receipt-page .receipt-error-actions,
++  body.receipt-page #loading{display:none!important}
++  body.receipt-page .receipt-main{max-width:none;padding:0;margin:0}
++  body.receipt-page .receipt-stage{padding:0;display:block}
++  body.receipt-page .receipt-paper{width:100%!important;max-width:none!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
++}
+diff --git a/public/pdv.html b/public/pdv.html
+index 6a2c48d..50941a8 100644
+--- a/public/pdv.html
++++ b/public/pdv.html
+@@ -4,57 +4,120 @@
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+-  <title>PDV - Supermercado Simulator</title>
++  <meta name="theme-color" content="#0e3b2c">
++  <title>PDV - Frente de caixa - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
++  <link rel="stylesheet" href="/pdv.css">
+ </head>
+-<body class="shell">
+-  <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++<body class="shell-pdv pdv-page">
++  <main class="pdv-main">
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Preparando o caixa...</strong>
++      <span class="meta">Conferindo sessão, supermercado e catálogo de produtos.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
++
+     <div id="content" hidden>
+-      <div class="page-head">
+-        <div>
+-          <h1>Frente de caixa</h1>
+-          <p class="meta">Partida: <strong id="pdv-store"></strong> &nbsp; Operador: <strong id="pdv-operator"></strong></p>
++      <section id="pdv-start" class="pdv-idle" aria-labelledby="idle-title">
++        <div class="pdv-idle-card">
++          <span class="pdv-idle-icon" data-icon="cart" aria-hidden="true"></span>
++          <p class="pdv-eyebrow">Frente de caixa</p>
++          <h1 id="idle-title">Caixa livre</h1>
++          <p class="meta">Inicie uma venda para pesquisar produtos e montar o carrinho.</p>
++          <dl class="pdv-idle-info">
++            <div><dt>Supermercado</dt><dd id="pdv-store">-</dd></div>
++            <div><dt>Operador</dt><dd id="pdv-operator">-</dd></div>
++            <div><dt>Data</dt><dd id="pdv-date">-</dd></div>
++          </dl>
++          <button id="start" class="pdv-primary pdv-start-btn" type="button" data-icon="cart">Iniciar venda</button>
++          <p class="pdv-shortcuts">
++            <span><kbd>F2</kbd> Pagar</span>
++            <span><kbd>F3</kbd> Buscar</span>
++            <span>Leitor de código adiciona direto</span>
++          </p>
+         </div>
+-      </div>
+-
+-      <section id="pdv-start" class="empty">
+-        <p>Caixa livre.</p>
+-        <button id="start" type="button">Iniciar venda</button>
+       </section>
+ 
+-      <div id="pdv-sale" class="pdv" hidden>
+-        <section aria-labelledby="search-title">
+-          <h2 id="search-title">Produtos</h2>
++      <div id="pdv-sale" class="pdv-workspace" hidden>
++        <section class="pdv-panel pdv-catalog" aria-labelledby="search-title">
++          <header class="pdv-panel-head">
++            <div>
++              <h2 id="search-title">Produtos</h2>
++              <p id="found-note" class="meta" role="status"></p>
++            </div>
++          </header>
+           <form id="search-form" role="search" class="pdv-search">
+-            <input id="q" type="search" maxlength="80" autocomplete="off" aria-label="Pesquisar por nome ou código de barras" placeholder="Nome ou código de barras">
+-            <button type="submit">Buscar</button>
++            <div class="pdv-search-field">
++              <span class="pdv-search-icon" data-icon="search" aria-hidden="true"></span>
++              <input id="q" type="search" maxlength="80" autocomplete="off"
++                     aria-label="Pesquisar por nome ou código de barras"
++                     placeholder="Nome ou código de barras">
++            </div>
++            <button type="submit" class="pdv-search-btn" data-icon="search">Buscar</button>
+           </form>
+-          <p id="found-note" class="meta" role="status"></p>
+-          <ul id="found" class="pdv-found"></ul>
++          <div class="pdv-results-wrap">
++            <div id="found-loading" class="skeleton-list" hidden aria-hidden="true">
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++            </div>
++            <ul id="found" class="pdv-results" aria-live="polite"></ul>
++            <p id="found-empty" class="pdv-empty" hidden></p>
++          </div>
+         </section>
+ 
+-        <section class="pdv-cart" aria-labelledby="cart-title">
+-          <div class="pdv-cart-head">
+-            <h2 id="cart-title">Carrinho</h2>
+-            <button id="refresh" class="ghost small" type="button">Atualizar</button>
+-            <button id="clear" class="ghost small danger" type="button">Limpar carrinho</button>
+-          </div>
++        <section class="pdv-panel pdv-cart" aria-labelledby="cart-title">
++          <header class="pdv-panel-head">
++            <div>
++              <h2 id="cart-title">Carrinho</h2>
++              <p id="count" class="meta" role="status">0 itens</p>
++            </div>
++            <div class="pdv-head-tools">
++              <button id="refresh" class="ghost small" type="button" data-icon="refresh"
++                      title="Atualizar preços e estoque">Atualizar</button>
++              <button id="clear" class="ghost small danger" type="button" data-icon="trash"
++                      title="Limpar carrinho">Limpar</button>
++            </div>
++          </header>
+           <p id="cart-message" class="message" role="alert" hidden></p>
+-          <p id="cart-empty" class="meta">Carrinho vazio. Busque um produto ou leia o código de barras.</p>
+-          <ul id="lines" class="pdv-lines"></ul>
+-          <div class="pdv-total">
+-            <span id="count">0 itens</span>
+-            <span class="pdv-total-label">Total</span>
+-            <output id="total" aria-live="polite">R$ 0,00</output>
++          <div class="pdv-cart-body">
++            <div id="cart-loading" class="cart-skeleton" hidden aria-hidden="true">
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
++            </div>
++            <div id="cart-empty" class="pdv-empty">
++              <span class="pdv-empty-icon" data-icon="cart" aria-hidden="true"></span>
++              <p>Carrinho vazio</p>
++              <span class="meta">Busque um produto ou leia o código de barras para começar.</span>
++            </div>
++            <ul id="lines" class="pdv-lines"></ul>
+           </div>
+-          <button id="pay" class="pdv-pay" type="button" disabled>Pagar (F2)</button>
++          <footer class="pdv-summary">
++            <div class="pdv-summary-row">
++              <span>Itens no carrinho</span>
++              <strong id="count-summary">0</strong>
++            </div>
++            <div class="pdv-summary-total">
++              <span>Total</span>
++              <output id="total" aria-live="polite">R$ 0,00</output>
++            </div>
++            <button id="pay" class="pdv-primary pdv-pay" type="button" data-icon="wallet" disabled>
++              Pagar <kbd>F2</kbd>
++            </button>
++          </footer>
+         </section>
+       </div>
+     </div>
+   </main>
++
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
+   <script src="/pdv.js"></script>
+diff --git a/public/pdv.js b/public/pdv.js
+index 4212625..8443779 100644
+--- a/public/pdv.js
++++ b/public/pdv.js
+@@ -20,6 +20,7 @@ let found = [];
+ let busy = false; // uma alteracao do carrinho por vez
+ let searchRequest = 0;
+ let timer = null;
++let searched = false;
+ 
+ function element(tag, text, className) {
+   const el = document.createElement(tag);
+@@ -28,6 +29,30 @@ function element(tag, text, className) {
+   return el;
+ }
+ 
++function iconButton(iconName, label, className, action, disabled) {
++  const el = document.createElement('button');
++  el.type = 'button';
++  el.className = className;
++  el.innerHTML = `${Shell.icon(iconName)}<span>${label}</span>`;
++  el.setAttribute('aria-label', label.replace(/<[^>]*>/g, ''));
++  el.title = el.getAttribute('aria-label');
++  el.disabled = Boolean(disabled);
++  el.addEventListener('click', action);
++  return el;
++}
++
++function iconOnly(iconName, label, className, action, disabled) {
++  const el = document.createElement('button');
++  el.type = 'button';
++  el.className = className;
++  el.innerHTML = Shell.icon(iconName);
++  el.setAttribute('aria-label', label);
++  el.title = label;
++  el.disabled = Boolean(disabled);
++  el.addEventListener('click', action);
++  return el;
++}
++
+ const cartMessage = (text, ok) => showMessage(text, ok, $('cart-message'));
+ const round = (value) => Math.round(value * 1000) / 1000;
+ const items = () => lines.map(({ id, quantity }) => ({ id, quantity }));
+@@ -52,13 +77,105 @@ function writeSale() {
+   }
+ }
+ 
++// ---------- Barra do PDV: tela cheia, atalho de comprovantes e relogio ----------
++
++function fullscreenElement() {
++  return document.fullscreenElement || document.webkitFullscreenElement || null;
++}
++
++function setupBar() {
++  const tools = $('pdv-bar-tools');
++  if (tools) {
++    const receipts = document.createElement('a');
++    receipts.className = 'btn ghost';
++    receipts.href = '/comprovantes.html';
++    receipts.innerHTML = `${Shell.icon('receipt')}<span>Comprovantes</span>`;
++    receipts.title = 'Consultar comprovantes de venda';
++    tools.append(receipts);
++
++    const clock = document.createElement('span');
++    clock.className = 'pdv-clock';
++    clock.id = 'pdv-clock';
++    tools.append(clock);
++    const tick = () => {
++      clock.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
++      clock.title = new Date().toLocaleDateString('pt-BR');
++    };
++    tick();
++    setInterval(tick, 15000);
++
++    const supported = document.documentElement.requestFullscreen ||
++      document.documentElement.webkitRequestFullscreen;
++    if (supported) {
++      const toggle = document.createElement('button');
++      toggle.type = 'button';
++      toggle.id = 'fs-toggle';
++      toggle.className = 'btn ghost';
++      const paint = () => {
++        const on = Boolean(fullscreenElement());
++        toggle.innerHTML = `${Shell.icon(on ? 'minimize' : 'maximize')}<span>${on ? 'Sair da tela cheia' : 'Tela cheia'}</span>`;
++        toggle.setAttribute('aria-pressed', String(on));
++        toggle.title = on ? 'Sair da tela cheia' : 'Operar em tela cheia';
++      };
++      toggle.addEventListener('click', async () => {
++        try {
++          if (fullscreenElement()) {
++            await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
++          } else {
++            const root = document.documentElement;
++            const request = root.requestFullscreen || root.webkitRequestFullscreen;
++            await request.call(root);
++          }
++        } catch (err) {
++          cartMessage('Não foi possível mudar para tela cheia. Tente o botão novamente.');
++        }
++      });
++      const onChange = () => {
++        document.body.classList.toggle('is-fullscreen', Boolean(fullscreenElement()));
++        paint();
++      };
++      document.addEventListener('fullscreenchange', onChange);
++      document.addEventListener('webkitfullscreenchange', onChange);
++      paint();
++      tools.append(toggle);
++    }
++  }
++  const date = $('pdv-date');
++  if (date) {
++    date.textContent = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
++  }
++}
++
+ // ---------- Carrinho ----------
+ 
++function setCatalogLoading(on) {
++  const box = $('found-loading');
++  const list = $('found');
++  if (!box || !list) return;
++  box.hidden = !on;
++  list.classList.toggle('is-loading', on);
++}
++
++function setCartSkeleton(on) {
++  const box = $('cart-loading');
++  if (!box) return;
++  box.hidden = !on;
++  if (on) {
++    $('lines').hidden = true;
++    $('cart-empty').hidden = true;
++  } else {
++    $('lines').hidden = false;
++  }
++}
++
+ // Confere o carrinho no servidor e redesenha. Devolve true se deu certo.
+-async function sync(next) {
++async function sync(next, options) {
+   if (busy) return false;
+   busy = true;
++  const opts = options || {};
+   $('pdv-sale').setAttribute('aria-busy', 'true');
++  $('pay').disabled = true;
++  if (opts.skeleton) setCartSkeleton(true);
+   const before = new Map(lines.map((line) => [line.id, line.price]));
+   let ok = false;
+   try {
+@@ -74,6 +191,7 @@ async function sync(next) {
+     cartMessage(err.message);
+   }
+   busy = false;
++  setCartSkeleton(false);
+   $('pdv-sale').removeAttribute('aria-busy');
+   renderCart();
+   renderFound();
+@@ -128,23 +246,24 @@ function typed(line, text) {
+   return setQuantity(line.id, value);
+ }
+ 
+-function button(label, className, name, action, disabled) {
+-  const el = element('button', label, className);
+-  el.type = 'button';
+-  el.setAttribute('aria-label', name);
+-  el.disabled = Boolean(disabled);
+-  el.addEventListener('click', action);
+-  return el;
+-}
+-
+ function renderLine(line) {
+-  const li = element('li');
++  const li = element('li', undefined, 'pdv-line');
+   const gone = ['not_found', 'inactive', 'out'].includes(line.problem);
+   const title = line.name || 'Produto indisponível';
+-  const head = element('div', undefined, 'pdv-line-head');
+-  head.append(element('strong', title),
+-    element('strong', money.format(line.subtotal), 'num'));
++  if (gone) li.classList.add('is-gone');
++  if (line.problem) li.classList.add('has-problem');
++
++  const top = element('div', undefined, 'pdv-line-top');
++  const nameBox = element('div', undefined, 'pdv-line-name');
++  nameBox.append(element('strong', title));
++  if (line.price !== undefined) {
++    nameBox.append(element('span', `${line.unit} · ${money.format(line.price)} / ${line.unit}`, 'pdv-line-meta'));
++  }
++  const remove = iconOnly('trash', `Remover ${title}`, 'pdv-icon-btn danger',
++    () => sync(items().filter((item) => item.id !== line.id)), busy);
++  top.append(nameBox, remove);
+ 
++  const bottom = element('div', undefined, 'pdv-line-bottom');
+   const tools = element('div', undefined, 'pdv-qty');
+   if (!gone) {
+     const input = document.createElement('input');
+@@ -152,33 +271,38 @@ function renderLine(line) {
+     input.inputMode = line.fractional ? 'decimal' : 'numeric';
+     input.autocomplete = 'off';
+     input.setAttribute('aria-label', `Quantidade de ${title}`);
+-    input.addEventListener('change', () => typed(line, input.value));
+ 
+     // Se o estoque caiu, diminuir ja ajusta para o que existe.
+     const available = line.fractional ? line.stock : Math.floor(line.stock);
+     const lower = Math.min(round(line.quantity - 1), available);
++    input.addEventListener('change', () => typed(line, input.value));
++    input.addEventListener('keydown', (event) => {
++      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
++    });
+     tools.append(
+-      button('−', 'ghost small', `Diminuir ${title}`, () => setQuantity(line.id, lower), lower <= 0),
++      iconOnly('minus', `Diminuir ${title}`, 'pdv-step', () => setQuantity(line.id, lower), lower <= 0 || busy),
+       input,
+-      button('+', 'ghost small', `Aumentar ${title}`, () => add(line), line.quantity >= available));
++      iconOnly('plus', `Aumentar ${title}`, 'pdv-step', () => add(line), line.quantity >= available || busy));
+   }
+-  if (line.price !== undefined) {
+-    tools.append(element('span', `${line.unit} x ${money.format(line.price)}`, 'meta'));
++  bottom.append(tools);
++  if (line.subtotal !== undefined) {
++    bottom.append(element('strong', money.format(line.subtotal), 'pdv-line-subtotal'));
+   }
+-  tools.append(button('Remover', 'ghost small danger', `Remover ${title}`,
+-    () => sync(items().filter((item) => item.id !== line.id))));
+ 
+-  li.append(head, tools);
+-  if (line.problem) li.append(element('p', PROBLEMS[line.problem], 'low'));
++  li.append(top, bottom);
++  if (line.problem) li.append(element('p', PROBLEMS[line.problem], 'pdv-line-problem'));
+   return li;
+ }
+ 
+ function renderCart() {
+   $('lines').replaceChildren(...lines.map(renderLine));
+   $('cart-empty').hidden = lines.length > 0;
+-  $('clear').disabled = !lines.length;
+-  $('pay').disabled = !lines.length || lines.some((line) => line.problem);
+-  $('count').textContent = `${lines.length} ${lines.length === 1 ? 'item' : 'itens'}`;
++  $('clear').disabled = !lines.length || busy;
++  $('refresh').disabled = busy;
++  $('pay').disabled = busy || !lines.length || lines.some((line) => line.problem);
++  const count = `${lines.length} ${lines.length === 1 ? 'item' : 'itens'}`;
++  $('count').textContent = count;
++  $('count-summary').textContent = String(lines.length);
+ }
+ 
+ // ---------- Busca ----------
+@@ -187,29 +311,62 @@ function renderFound() {
+   $('found').replaceChildren(...found.map((p) => {
+     const free = round(p.stock - inCart(p.id));
+     const none = p.fractional ? free <= 0 : free < 1;
+-    const li = element('li');
+-    const info = element('div');
+-    info.append(element('strong', p.name), element('span', p.barcode, 'meta'),
+-      element('span', p.stock > 0 ? `Disponível: ${amount.format(Math.max(free, 0))} ${p.unit}` : 'Sem estoque',
+-        none ? 'low' : 'meta'));
+-    li.append(info, element('strong', money.format(p.price), 'num'),
+-      button('Adicionar', 'small', `Adicionar ${p.name}`, () => add(p), none));
++    const li = element('li', undefined, none ? 'pdv-result is-out' : 'pdv-result');
++    const info = element('div', undefined, 'pdv-result-info');
++    info.append(element('strong', p.name, 'pdv-result-name'));
++    const meta = element('div', undefined, 'pdv-result-meta');
++    meta.append(element('span', p.barcode, 'pdv-code'));
++    meta.append(element('span', p.unit, 'pdv-unit'));
++    if (p.stock > 0) {
++      meta.append(element('span', `Disponível: ${amount.format(Math.max(free, 0))} ${p.unit}`,
++        none ? 'pdv-stock low' : 'pdv-stock'));
++    } else {
++      meta.append(element('span', 'Sem estoque', 'pdv-stock low'));
++    }
++    info.append(meta);
++    const side = element('div', undefined, 'pdv-result-side');
++    side.append(element('strong', money.format(p.price), 'pdv-result-price'));
++    side.append(iconButton('plus', 'Adicionar', 'pdv-add', () => add(p), none || busy));
++    side.lastChild.setAttribute('aria-label', `Adicionar ${p.name}`);
++    side.lastChild.title = `Adicionar ${p.name}`;
++    li.append(info, side);
+     return li;
+   }));
++  const empty = $('found-empty');
++  if (!searched) {
++    empty.hidden = true;
++    return;
++  }
++  if (found.length) {
++    empty.hidden = true;
++    return;
++  }
++  empty.hidden = false;
++  empty.textContent = $('q').value.trim()
++    ? 'Nenhum produto ativo corresponde à pesquisa.'
++    : 'Nenhum produto ativo neste supermercado.';
+ }
+ 
+ async function search() {
+   clearTimeout(timer);
+   const current = ++searchRequest;
+-  const params = new URLSearchParams({ supermarketId: store.id, view: 'pdv', q: $('q').value });
+-  const data = await api(`/api/products?${params}`);
+-  if (current !== searchRequest) return null;
+-  found = data.products;
+-  $('found-note').textContent = found.length
+-    ? (found.length >= 30 ? 'Mostrando os primeiros resultados. Refine a busca.' : '')
+-    : ($('q').value.trim() ? 'Nenhum produto ativo corresponde à pesquisa.' : 'Nenhum produto ativo neste supermercado.');
+-  renderFound();
+-  return data;
++  setCatalogLoading(true);
++  const note = $('found-note');
++  note.textContent = 'Buscando produtos...';
++  try {
++    const params = new URLSearchParams({ supermarketId: store.id, view: 'pdv', q: $('q').value });
++    const data = await api(`/api/products?${params}`);
++    if (current !== searchRequest) return null;
++    found = data.products;
++    searched = true;
++    note.textContent = found.length
++      ? (found.length >= 30 ? 'Mostrando os primeiros resultados. Refine a busca.' : '')
++      : '';
++    renderFound();
++    return data;
++  } finally {
++    if (current === searchRequest) setCatalogLoading(false);
++  }
+ }
+ 
+ const showError = (err) => cartMessage(err.message);
+@@ -222,10 +379,12 @@ $('q').addEventListener('input', () => {
+ // Enter (ou leitor de codigo de barras): codigo exato vai direto ao carrinho.
+ $('search-form').addEventListener('submit', async (event) => {
+   event.preventDefault();
++  if (busy) return;
+   try {
+     const data = await search();
+     if (!data || !data.exactId) return;
+-    if (await add(data.products.find((p) => p.id === data.exactId))) {
++    const product = data.products.find((p) => p.id === data.exactId);
++    if (product && await add(product)) {
+       $('q').value = '';
+       await search();
+     }
+@@ -240,6 +399,7 @@ $('search-form').addEventListener('submit', async (event) => {
+ function showSale(open) {
+   $('pdv-start').hidden = open;
+   $('pdv-sale').hidden = !open;
++  document.body.classList.toggle('pdv-active', open);
+ }
+ 
+ async function refresh() {
+@@ -258,14 +418,20 @@ $('start').addEventListener('click', async () => {
+ 
+ function pay() {
+   if (busy || $('pdv-sale').hidden || $('pay').disabled) return;
++  $('pay').disabled = true;
+   location.assign('/pagamento.html');
+ }
+ 
+ $('pay').addEventListener('click', pay);
+ document.addEventListener('keydown', (event) => {
+-  if (event.key !== 'F2') return;
+-  event.preventDefault();
+-  pay();
++  if (event.key === 'F2' && !$('pdv-sale').hidden) {
++    event.preventDefault();
++    pay();
++  } else if (event.key === 'F3' && !$('pdv-sale').hidden) {
++    event.preventDefault();
++    $('q').focus();
++    $('q').select();
++  }
+ });
+ $('refresh').addEventListener('click', refresh);
+ $('clear').addEventListener('click', async () => {
+@@ -278,6 +444,8 @@ document.addEventListener('visibilitychange', () => {
+   if (document.visibilityState === 'visible') refresh();
+ });
+ 
++setupBar();
++
+ const start = () => openStorePage(async (sm) => {
+   store = sm;
+   const { user } = await api('/api/auth/me');
+@@ -292,9 +460,9 @@ const start = () => openStorePage(async (sm) => {
+   showSale(Boolean(saved));
+   if (!saved) return;
+   // Mantem o que estava salvo mesmo se a conferencia falhar agora.
+-  lines = saved.map((item) => ({ ...item, name: 'Conferindo...', subtotal: 0 }));
++  lines = saved.map((item) => ({ ...item, name: 'Conferindo...', subtotal: 0, unit: '' }));
+   renderCart();
+-  if (!await sync(saved)) throw new Error('Não foi possível conferir o carrinho.');
++  if (!await sync(saved, { skeleton: true })) throw new Error('Não foi possível conferir o carrinho.');
+   await search();
+ });
+ $('retry').addEventListener('click', start);
+diff --git a/public/produtos.html b/public/produtos.html
+index da9510b..f7f2525 100644
+--- a/public/produtos.html
++++ b/public/produtos.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Produtos - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/recibo.js b/public/recibo.js
+new file mode 100644
+index 0000000..3a8d718
+--- /dev/null
++++ b/public/recibo.js
+@@ -0,0 +1,673 @@
++'use strict';
++
++// Comprovante interno de venda: montagem do HTML (tela e impressao), PDF
++// gerado no proprio navegador e envio para a impressora. Sem bibliotecas
++// externas. O documento e um comprovante interno, nao fiscal.
++
++const Receipt = (() => {
++  const METHOD_LABEL = {
++    cash: 'Dinheiro', pix: 'PIX (simulado)',
++    debit: 'Cartão de débito', credit: 'Cartão de crédito'
++  };
++  const moneyFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++  const qtyFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
++
++  const money = (value) => moneyFormat.format(Number(value) || 0);
++  const qty = (value) => qtyFormat.format(Number(value) || 0);
++  const methodLabel = (method) => METHOD_LABEL[method] || method || 'Pagamento';
++  const dateTime = (iso) => {
++    if (!iso) return '-';
++    const date = new Date(iso);
++    return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('pt-BR');
++  };
++
++  function normalize(data) {
++    const source = data && data.receipt ? data.receipt : (data || {});
++    const sm = source.supermarket || {};
++    const sale = source.sale || {};
++    return {
++      supermarket: { name: String(sm.name || 'Supermercado'), slug: String(sm.slug || '') },
++      sale: {
++        id: String(sale.id || ''), number: Number(sale.number) || 0,
++        createdAt: sale.createdAt || null, operator: sale.operator || '-',
++        total: Number(sale.total) || 0, received: Number(sale.received) || 0,
++        change: Number(sale.change) || 0, discount: Number(sale.discount) || 0
++      },
++      items: (Array.isArray(source.items) ? source.items : []).map((i) => ({
++        name: String(i.name || ''), barcode: String(i.barcode || ''),
++        unit: String(i.unit || 'UN'), quantity: Number(i.quantity) || 0,
++        price: Number(i.price) || 0, subtotal: Number(i.subtotal) || 0
++      })),
++      payments: (Array.isArray(source.payments) ? source.payments : []).map((p) => ({
++        method: String(p.method || ''), amount: Number(p.amount) || 0,
++        received: Number(p.received) || 0, change: Number(p.change) || 0
++      })),
++      footer: String(source.footer || '').trim()
++    };
++  }
++
++  function escapeHtml(text) {
++    return String(text === undefined || text === null ? '' : text)
++      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
++      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
++  }
++
++  const initials = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2)
++    .map((word) => word[0]).join('').toUpperCase() || 'SS';
++
++  // ---------- HTML do comprovante (tela e impressao) ----------
++
++  function thermalHtml(r) {
++    const items = r.items.map((i) => `
++      <li class="rc-item">
++        <div class="rc-item-name">${escapeHtml(i.name)}</div>
++        <div class="rc-item-line">
++          <span>${escapeHtml(qty(i.quantity))} ${escapeHtml(i.unit)} x ${escapeHtml(money(i.price))}</span>
++          <strong>${escapeHtml(money(i.subtotal))}</strong>
++        </div>
++      </li>`).join('');
++    const payments = r.payments.map((p) => `
++      <div class="rc-row"><span>${escapeHtml(methodLabel(p.method))}</span><strong>${escapeHtml(money(p.received))}</strong></div>
++      ${p.change > 0 ? `<div class="rc-row rc-sub"><span>Troco</span><span>${escapeHtml(money(p.change))}</span></div>` : ''}`).join('');
++    return `
++      <article class="receipt-paper thermal" data-format="thermal">
++        <header class="rc-head">
++          <h1 class="rc-store">${escapeHtml(r.supermarket.name)}</h1>
++          <p class="rc-doc">COMPROVANTE DE VENDA</p>
++          ${r.supermarket.slug ? `<p class="rc-muted">@${escapeHtml(r.supermarket.slug)}</p>` : ''}
++        </header>
++        <div class="rc-rule"></div>
++        <div class="rc-row"><span>Venda</span><strong>nº ${escapeHtml(r.sale.number)}</strong></div>
++        <div class="rc-row"><span>Data e hora</span><strong>${escapeHtml(dateTime(r.sale.createdAt))}</strong></div>
++        <div class="rc-row"><span>Operador</span><strong>${escapeHtml(r.sale.operator)}</strong></div>
++        <div class="rc-row"><span>Partida</span><strong>${escapeHtml(r.supermarket.slug ? '@' + r.supermarket.slug : r.supermarket.name)}</strong></div>
++        <div class="rc-rule"></div>
++        <ul class="rc-items">${items || '<li class="rc-item"><div>Sem itens.</div></li>'}</ul>
++        <div class="rc-rule"></div>
++        <div class="rc-row"><span>Itens</span><span>${r.items.length}</span></div>
++        ${r.sale.discount > 0 ? `<div class="rc-row"><span>Descontos</span><span>- ${escapeHtml(money(r.sale.discount))}</span></div>` : ''}
++        <div class="rc-row rc-total"><span>TOTAL</span><strong>${escapeHtml(money(r.sale.total))}</strong></div>
++        <div class="rc-row"><span>Recebido</span><strong>${escapeHtml(money(r.sale.received))}</strong></div>
++        ${r.sale.change > 0 ? `<div class="rc-row"><span>Troco</span><strong>${escapeHtml(money(r.sale.change))}</strong></div>` : ''}
++        <div class="rc-rule"></div>
++        <p class="rc-label">FORMA DE PAGAMENTO</p>
++        ${payments || '<div class="rc-row"><span>Pagamento</span><span>-</span></div>'}
++        ${r.footer ? `<div class="rc-rule"></div><p class="rc-thanks">${escapeHtml(r.footer)}</p>` : ''}
++        <div class="rc-rule"></div>
++        <p class="rc-note">Documento interno de venda.<br>Não é NF-e, NFC-e ou documento fiscal.</p>
++      </article>`;
++  }
++
++  function a4Html(r) {
++    const items = r.items.map((i) => `
++      <tr>
++        <td>
++          <strong>${escapeHtml(i.name)}</strong>
++          ${i.barcode ? `<span class="rc-code">Cód. ${escapeHtml(i.barcode)}</span>` : ''}
++        </td>
++        <td class="num">${escapeHtml(qty(i.quantity))}</td>
++        <td>${escapeHtml(i.unit)}</td>
++        <td class="num">${escapeHtml(money(i.price))}</td>
++        <td class="num">${escapeHtml(money(i.subtotal))}</td>
++      </tr>`).join('');
++    const payments = r.payments.map((p) => `
++      <tr>
++        <td>${escapeHtml(methodLabel(p.method))}</td>
++        <td class="num">${escapeHtml(money(p.amount))}</td>
++        <td class="num">${escapeHtml(money(p.received))}</td>
++        <td class="num">${p.change > 0 ? escapeHtml(money(p.change)) : '-'}</td>
++      </tr>`).join('');
++    return `
++      <article class="receipt-paper a4" data-format="a4">
++        <header class="rc-a4-head">
++          <div class="rc-a4-brand">
++            <span class="rc-a4-logo" aria-hidden="true">${escapeHtml(initials(r.supermarket.name))}</span>
++            <div>
++              <h1 class="rc-store">${escapeHtml(r.supermarket.name)}</h1>
++              <p class="rc-muted">${r.supermarket.slug ? '@' + escapeHtml(r.supermarket.slug) + ' · ' : ''}Comprovante interno de venda</p>
++            </div>
++          </div>
++          <div class="rc-a4-doc">
++            <strong>COMPROVANTE DE VENDA</strong>
++            <span>Venda nº ${escapeHtml(r.sale.number)}</span>
++          </div>
++        </header>
++        <div class="rc-a4-rule"></div>
++        <dl class="rc-a4-meta">
++          <div><dt>Venda</dt><dd>nº ${escapeHtml(r.sale.number)}</dd></div>
++          <div><dt>Data e hora</dt><dd>${escapeHtml(dateTime(r.sale.createdAt))}</dd></div>
++          <div><dt>Operador</dt><dd>${escapeHtml(r.sale.operator)}</dd></div>
++          <div><dt>Partida</dt><dd>${escapeHtml(r.supermarket.name)}${r.supermarket.slug ? ` (@${escapeHtml(r.supermarket.slug)})` : ''}</dd></div>
++        </dl>
++        <table class="rc-table">
++          <thead>
++            <tr><th>Produto</th><th class="num">Qtd.</th><th>Un.</th><th class="num">Preço unit.</th><th class="num">Subtotal</th></tr>
++          </thead>
++          <tbody>${items || '<tr><td colspan="5">Sem itens.</td></tr>'}</tbody>
++        </table>
++        <div class="rc-a4-bottom">
++          <section class="rc-a4-pay">
++            <h2>Formas de pagamento</h2>
++            <table class="rc-table compact">
++              <thead><tr><th>Forma</th><th class="num">Valor</th><th class="num">Recebido</th><th class="num">Troco</th></tr></thead>
++              <tbody>${payments || '<tr><td colspan="4">-</td></tr>'}</tbody>
++            </table>
++          </section>
++          <section class="rc-a4-totals">
++            <div class="rc-sum-row"><span>Itens</span><span>${r.items.length}</span></div>
++            ${r.sale.discount > 0 ? `<div class="rc-sum-row"><span>Descontos</span><span>- ${escapeHtml(money(r.sale.discount))}</span></div>` : ''}
++            <div class="rc-sum-row rc-sum-total"><span>Valor total</span><strong>${escapeHtml(money(r.sale.total))}</strong></div>
++            <div class="rc-sum-row"><span>Valor recebido</span><span>${escapeHtml(money(r.sale.received))}</span></div>
++            <div class="rc-sum-row"><span>Troco</span><span>${escapeHtml(money(r.sale.change))}</span></div>
++          </section>
++        </div>
++        ${r.footer ? `<p class="rc-a4-thanks">${escapeHtml(r.footer)}</p>` : ''}
++        <footer class="rc-a4-foot">
++          <p>Documento interno de controle de venda, gerado a partir dos dados registrados no sistema.</p>
++          <p>Não é NF-e, NFC-e ou documento fiscal. Não possui autorização fiscal nem chave de acesso.</p>
++          ${r.sale.id ? `<p class="rc-id">Identificador da venda: ${escapeHtml(r.sale.id)}</p>` : ''}
++        </footer>
++      </article>`;
++  }
++
++  function html(data, format) {
++    const r = normalize(data);
++    return format === 'a4' ? a4Html(r) : thermalHtml(r);
++  }
++
++  // ---------- PDF (gerado no navegador, sem bibliotecas) ----------
++
++  function latin(text) {
++    return String(text === undefined || text === null ? '' : text)
++      .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
++      .replace(/\u2013|\u2014/g, '-').replace(/\u2026/g, '...')
++      .replace(/\u00a0/g, ' ')
++      .replace(/[^\x00-\xff]/g, '?');
++  }
++
++  function pdfString(text) {
++    return latin(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
++  }
++
++  const num = (value) => (Math.round(value * 100) / 100).toString();
++
++  // Largura estimada de texto (suficiente para alinhar e quebrar linhas).
++  function textWidth(text, size, font) {
++    const s = latin(text);
++    if (font === 'F3' || font === 'F4') return s.length * 0.6 * size;
++    const bold = font === 'F2';
++    let total = 0;
++    for (const ch of s) {
++      const code = ch.charCodeAt(0);
++      if (ch === ' ') total += 0.278;
++      else if ('ilI.,:;\'!|'.includes(ch)) total += 0.28;
++      else if ('fjrt()-[]/'.includes(ch)) total += 0.36;
++      else if ('mwMW@'.includes(ch)) total += 0.86;
++      else if (code >= 65 && code <= 90) total += bold ? 0.73 : 0.68;
++      else if (code >= 48 && code <= 57) total += 0.556;
++      else total += bold ? 0.57 : 0.53;
++    }
++    return total * size;
++  }
++
++  function wrapText(text, maxWidth, size, font) {
++    const words = latin(text).split(/\s+/).filter(Boolean);
++    if (!words.length) return [''];
++    const lines = [];
++    let line = '';
++    const pushWord = (word) => {
++      const probe = line ? `${line} ${word}` : word;
++      if (textWidth(probe, size, font) <= maxWidth) { line = probe; return; }
++      if (line) { lines.push(line); line = ''; }
++      if (textWidth(word, size, font) <= maxWidth) { line = word; return; }
++      let chunk = '';
++      for (const ch of word) {
++        if (textWidth(chunk + ch, size, font) > maxWidth && chunk) {
++          lines.push(chunk); chunk = ch;
++        } else chunk += ch;
++      }
++      line = chunk;
++    };
++    for (const word of words) pushWord(word);
++    if (line) lines.push(line);
++    return lines;
++  }
++
++  function makePage(width, height) {
++    return { w: width, h: height, items: [] };
++  }
++  function putText(page, x, top, text, options) {
++    const opts = options || {};
++    page.items.push({ t: 'text', x, top, text: latin(text),
++      size: opts.size || 10, font: opts.font || 'F1', align: opts.align || 'left',
++      gray: opts.gray === undefined ? 0.08 : opts.gray });
++  }
++  function putLine(page, x1, top1, x2, top2, options) {
++    const opts = options || {};
++    page.items.push({ t: 'line', x1, top1, x2, top2,
++      width: opts.width || 0.5, gray: opts.gray === undefined ? 0.7 : opts.gray,
++      dash: opts.dash || null });
++  }
++  function putRect(page, x, top, w, h, options) {
++    const opts = options || {};
++    page.items.push({ t: 'rect', x, top, w, h, gray: opts.gray === undefined ? 0.94 : opts.gray });
++  }
++
++  function renderStream(page) {
++    const out = [];
++    for (const it of page.items) {
++      if (it.t === 'rect') {
++        out.push(`q ${num(it.gray)} g ${num(it.x)} ${num(page.h - it.top - it.h)} ${num(it.w)} ${num(it.h)} re f Q`);
++      } else if (it.t === 'line') {
++        const dash = it.dash ? ` [${it.dash}] 0 d` : '';
++        out.push(`q ${num(it.width)} w ${num(it.gray)} G${dash} ${num(it.x1)} ${num(page.h - it.top1)} m ${num(it.x2)} ${num(page.h - it.top2)} l S Q`);
++      } else {
++        let x = it.x;
++        const width = textWidth(it.text, it.size, it.font);
++        if (it.align === 'right') x -= width;
++        else if (it.align === 'center') x -= width / 2;
++        out.push(`q ${num(it.gray)} g BT /${it.font} ${num(it.size)} Tf 1 0 0 1 ${num(x)} ${num(page.h - it.top - it.size * 0.8)} Tm (${pdfString(it.text)}) Tj ET Q`);
++      }
++    }
++    return out.join('\n');
++  }
++
++  function assemblePdf(pages) {
++    const fonts = [
++      ['F1', 'Helvetica'], ['F2', 'Helvetica-Bold'], ['F3', 'Courier'],
++      ['F4', 'Courier-Bold'], ['F5', 'Helvetica-Oblique']
++    ];
++    const fontRefs = fonts.map(([key, base], i) => `/${key} ${3 + i} 0 R`).join(' ');
++    const firstPageObj = 3 + fonts.length;
++    const pageObjects = pages.map((_, i) => firstPageObj + i * 2);
++
++    let pdf = '%PDF-1.4\n';
++    const offsets = [];
++    const add = (number, body) => {
++      offsets[number] = pdf.length;
++      pdf += `${number} 0 obj\n${body}\nendobj\n`;
++    };
++
++    add(1, '<< /Type /Catalog /Pages 2 0 R >>');
++    add(2, `<< /Type /Pages /Kids [${pageObjects.map((n) => `${n} 0 R`).join(' ')}] /Count ${pages.length} >>`);
++    fonts.forEach(([, base], i) => {
++      add(3 + i, `<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding /WinAnsiEncoding >>`);
++    });
++    pages.forEach((page, i) => {
++      const pageObj = pageObjects[i];
++      const contentObj = pageObj + 1;
++      const content = renderStream(page);
++      add(pageObj, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.w)} ${num(page.h)}] /Resources << /Font << ${fontRefs} >> >> /Contents ${contentObj} 0 R >>`);
++      add(contentObj, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
++    });
++
++    const size = firstPageObj + pages.length * 2;
++    const xref = pdf.length;
++    pdf += `xref\n0 ${size}\n0000000000 65535 f \n`;
++    for (let n = 1; n < size; n += 1) {
++      pdf += `${String(offsets[n] || 0).padStart(10, '0')} 00000 n \n`;
++    }
++    pdf += `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
++
++    const bytes = new Uint8Array(pdf.length);
++    for (let i = 0; i < pdf.length; i += 1) bytes[i] = pdf.charCodeAt(i) & 0xff;
++    return bytes;
++  }
++
++  // --- Layout termico (80 mm) ---
++
++  function thermalPdf(r) {
++    const W = 226.77;
++    const M = 12;
++    const CW = W - 2 * M;
++    const page = makePage(W, 0);
++    let y = M;
++    const base = 8.5;
++    const step = 11.4;
++
++    const center = (text, size, font, options) => {
++      for (const line of wrapText(text, CW, size, font)) {
++        putText(page, W / 2, y, line, { size, font, align: 'center', gray: (options || {}).gray });
++        y += size + 3.4;
++      }
++    };
++    const row = (label, value, bold) => {
++      putText(page, M, y, label, { size: base, font: 'F3' });
++      putText(page, W - M, y, value, { size: base, font: bold ? 'F4' : 'F3', align: 'right' });
++      y += step;
++    };
++    const dash = () => {
++      putLine(page, M, y + 2, W - M, y + 2, { dash: '2 2', gray: 0.35 });
++      y += 8;
++    };
++
++    center(r.supermarket.name, 11.5, 'F4');
++    center('COMPROVANTE DE VENDA', 8.4, 'F3');
++    if (r.supermarket.slug) center(`@${r.supermarket.slug}`, 8, 'F3', { gray: 0.35 });
++    y += 2;
++    dash();
++    row('Venda', `nº ${r.sale.number}`, true);
++    row('Data e hora', dateTime(r.sale.createdAt));
++    row('Operador', r.sale.operator);
++    row('Partida', r.supermarket.slug ? `@${r.supermarket.slug}` : r.supermarket.name);
++    dash();
++
++    for (const item of r.items) {
++      for (const line of wrapText(item.name, CW, base, 'F3')) {
++        putText(page, M, y, line, { size: base, font: 'F3' });
++        y += step;
++      }
++      putText(page, M, y, `${qty(item.quantity)} ${item.unit} x ${money(item.price)}`, { size: base, font: 'F3', gray: 0.25 });
++      putText(page, W - M, y, money(item.subtotal), { size: base, font: 'F3', align: 'right' });
++      y += step + 1;
++    }
++    dash();
++    row('Itens', String(r.items.length));
++    if (r.sale.discount > 0) row('Descontos', `- ${money(r.sale.discount)}`);
++    y += 1;
++    putText(page, M, y, 'TOTAL', { size: 11, font: 'F4' });
++    putText(page, W - M, y, money(r.sale.total), { size: 11, font: 'F4', align: 'right' });
++    y += 15;
++    row('Recebido', money(r.sale.received), true);
++    if (r.sale.change > 0) row('Troco', money(r.sale.change), true);
++    dash();
++    center('FORMA DE PAGAMENTO', 8.4, 'F4');
++    y += 2;
++    for (const payment of r.payments) {
++      row(methodLabel(payment.method), money(payment.received));
++      if (payment.change > 0) {
++        putText(page, M + 6, y, 'Troco', { size: base, font: 'F3', gray: 0.35 });
++        putText(page, W - M, y, money(payment.change), { size: base, font: 'F3', align: 'right', gray: 0.35 });
++        y += step;
++      }
++    }
++    if (r.footer) {
++      dash();
++      for (const line of wrapText(r.footer, CW, base, 'F4')) {
++        putText(page, W / 2, y, line, { size: base, font: 'F4', align: 'center' });
++        y += step;
++      }
++    }
++    dash();
++    center('Documento interno de venda.', 7.4, 'F3', { gray: 0.4 });
++    center('Nao e NF-e, NFC-e ou documento fiscal.', 7.4, 'F3', { gray: 0.4 });
++    y += M - 2;
++    page.h = y + 4;
++    return assemblePdf([page]);
++  }
++
++  // --- Layout A4 ---
++
++  function a4Pdf(r) {
++    const W = 595.28;
++    const H = 841.89;
++    const M = 48;
++    const CW = W - 2 * M;
++    const pages = [];
++    let page = makePage(W, H);
++    pages.push(page);
++    let y = M;
++
++    const newPage = () => {
++      page = makePage(W, H);
++      pages.push(page);
++      y = M;
++    };
++
++    // Cabecalho
++    putRect(page, M, y, 34, 34, { gray: 0.9 });
++    putText(page, M + 17, y + 10, initials(r.supermarket.name), { size: 12, font: 'F2', align: 'center', gray: 0.15 });
++    putText(page, M + 46, y + 2, r.supermarket.name, { size: 19, font: 'F2' });
++    putText(page, M + 46, y + 24, `${r.supermarket.slug ? '@' + r.supermarket.slug + ' - ' : ''}Comprovante interno de venda`, { size: 9.5, font: 'F1', gray: 0.4 });
++    putText(page, W - M, y + 4, 'COMPROVANTE DE VENDA', { size: 10, font: 'F2', align: 'right', gray: 0.25 });
++    putText(page, W - M, y + 20, `Venda nº ${r.sale.number}`, { size: 9.5, font: 'F1', align: 'right', gray: 0.4 });
++    y += 46;
++    putLine(page, M, y, W - M, y, { width: 1.2, gray: 0.2 });
++    y += 16;
++
++    // Metadados em duas colunas
++    const metaY = y;
++    const col1 = [['Venda', `nº ${r.sale.number}`], ['Data e hora', dateTime(r.sale.createdAt)]];
++    const col2 = [['Operador', r.sale.operator], ['Partida', `${r.supermarket.name}${r.supermarket.slug ? ` (@${r.supermarket.slug})` : ''}`]];
++    let my = metaY;
++    for (const [label, value] of col1) {
++      putText(page, M, my, label.toUpperCase(), { size: 7.5, font: 'F2', gray: 0.45 });
++      putText(page, M, my + 10, value, { size: 10, font: 'F1' });
++      my += 28;
++    }
++    my = metaY;
++    for (const [label, value] of col2) {
++      putText(page, M + CW / 2, my, label.toUpperCase(), { size: 7.5, font: 'F2', gray: 0.45 });
++      putText(page, M + CW / 2, my + 10, value, { size: 10, font: 'F1' });
++      my += 28;
++    }
++    y += 62;
++
++    // Tabela de itens
++    const cols = { name: M + 8, qtd: M + 300, unit: M + 328, price: M + 420, sub: W - M - 8 };
++    const tableHead = () => {
++      putRect(page, M, y, CW, 20, { gray: 0.93 });
++      putText(page, cols.name, y + 5.5, 'PRODUTO', { size: 7.6, font: 'F2', gray: 0.3 });
++      putText(page, cols.qtd, y + 5.5, 'QTD.', { size: 7.6, font: 'F2', align: 'right', gray: 0.3 });
++      putText(page, cols.unit, y + 5.5, 'UN.', { size: 7.6, font: 'F2', gray: 0.3 });
++      putText(page, cols.price, y + 5.5, 'PREÇO UNIT.', { size: 7.6, font: 'F2', align: 'right', gray: 0.3 });
++      putText(page, cols.sub, y + 5.5, 'SUBTOTAL', { size: 7.6, font: 'F2', align: 'right', gray: 0.3 });
++      y += 24;
++    };
++    tableHead();
++
++    for (const item of r.items) {
++      const nameWidth = cols.qtd - cols.name - 70;
++      const lines = wrapText(item.name, nameWidth, 9.5, 'F1');
++      const rowHeight = Math.max(18, lines.length * 12 + 8);
++      if (y + rowHeight > H - 150) {
++        newPage();
++        tableHead();
++      }
++      let lineY = y + 5;
++      for (const line of lines) {
++        putText(page, cols.name, lineY, line, { size: 9.5, font: 'F1' });
++        lineY += 12;
++      }
++      putText(page, cols.qtd, y + 5, qty(item.quantity), { size: 9.5, font: 'F1', align: 'right' });
++      putText(page, cols.unit, y + 5, item.unit, { size: 9, font: 'F1', gray: 0.35 });
++      putText(page, cols.price, y + 5, money(item.price), { size: 9.5, font: 'F1', align: 'right' });
++      putText(page, cols.sub, y + 5, money(item.subtotal), { size: 9.5, font: 'F1', align: 'right' });
++      y += rowHeight;
++      putLine(page, M, y, W - M, y, { width: 0.4, gray: 0.82 });
++    }
++    if (!r.items.length) {
++      putText(page, cols.name, y + 5, 'Sem itens.', { size: 9.5, font: 'F1', gray: 0.4 });
++      y += 22;
++    }
++    y += 16;
++
++    // Bloco inferior: pagamentos e totais
++    const blockHeight = 28 + Math.max(r.payments.length, 1) * 18 + 10 + (r.footer ? 42 : 0) + 70;
++    if (y + blockHeight > H - 30) {
++      newPage();
++    }
++    const payWidth = CW * 0.56;
++    putText(page, M, y, 'FORMAS DE PAGAMENTO', { size: 8, font: 'F2', gray: 0.35 });
++    y += 14;
++    const pCols = { method: M + 4, amount: M + payWidth * 0.52, received: M + payWidth * 0.78, change: M + payWidth - 4 };
++    putRect(page, M, y, payWidth, 17, { gray: 0.95 });
++    putText(page, pCols.method, y + 5, 'Forma', { size: 7.4, font: 'F2', gray: 0.35 });
++    putText(page, pCols.amount, y + 5, 'Valor', { size: 7.4, font: 'F2', align: 'right', gray: 0.35 });
++    putText(page, pCols.received, y + 5, 'Recebido', { size: 7.4, font: 'F2', align: 'right', gray: 0.35 });
++    putText(page, pCols.change, y + 5, 'Troco', { size: 7.4, font: 'F2', align: 'right', gray: 0.35 });
++    y += 21;
++    for (const payment of r.payments) {
++      putText(page, pCols.method, y, methodLabel(payment.method), { size: 9, font: 'F1' });
++      putText(page, pCols.amount, y, money(payment.amount), { size: 9, font: 'F1', align: 'right' });
++      putText(page, pCols.received, y, money(payment.received), { size: 9, font: 'F1', align: 'right' });
++      putText(page, pCols.change, y, payment.change > 0 ? money(payment.change) : '-', { size: 9, font: 'F1', align: 'right' });
++      y += 17;
++    }
++    if (!r.payments.length) y += 17;
++
++    // Totais (a direita)
++    const x0 = M + CW * 0.62;
++    const x1 = W - M;
++    let ty = y - (21 + Math.max(r.payments.length, 1) * 17);
++    putRect(page, x0 - 12, ty, x1 - x0 + 12, 26 + (r.sale.discount > 0 ? 20 : 0) + 78, { gray: 0.96 });
++    ty += 10;
++    const totalRow = (label, value, options) => {
++      const opts = options || {};
++      putText(page, x0, ty, label, { size: opts.size || 9.2, font: opts.bold ? 'F2' : 'F1', gray: opts.gray });
++      putText(page, x1 - 10, ty, value, { size: opts.size || 9.2, font: opts.bold ? 'F2' : 'F1', align: 'right', gray: opts.gray });
++      ty += opts.size ? opts.size + 7 : 19;
++    };
++    putText(page, x0, ty, 'RESUMO DA VENDA', { size: 7.6, font: 'F2', gray: 0.35 });
++    putText(page, x1 - 10, ty, `${r.items.length} ${r.items.length === 1 ? 'item' : 'itens'}`, { size: 7.6, font: 'F2', align: 'right', gray: 0.35 });
++    ty += 17;
++    totalRow('Subtotal dos itens', money(r.sale.total + r.sale.discount));
++    if (r.sale.discount > 0) totalRow('Descontos', `- ${money(r.sale.discount)}`);
++    putLine(page, x0, ty - 4, x1 - 10, ty - 4, { width: 0.6, gray: 0.6 });
++    ty += 4;
++    totalRow('VALOR TOTAL', money(r.sale.total), { bold: true, size: 13 });
++    totalRow('Valor recebido', money(r.sale.received));
++    totalRow('Troco', money(r.sale.change));
++
++    y = Math.max(y, ty) + 16;
++    if (r.footer) {
++      const lines = wrapText(r.footer, CW - 24, 10.5, 'F5');
++      const boxHeight = lines.length * 14 + 18;
++      putRect(page, M, y, CW, boxHeight, { gray: 0.96 });
++      let fy = y + 10;
++      for (const line of lines) {
++        putText(page, W / 2, fy, line, { size: 10.5, font: 'F5', align: 'center', gray: 0.2 });
++        fy += 14;
++      }
++      y += boxHeight + 10;
++    }
++
++    // Rodape em todas as paginas
++    const total = pages.length;
++    pages.forEach((p, index) => {
++      const footY = H - 54;
++      putLine(p, M, footY - 8, W - M, footY - 8, { width: 0.4, gray: 0.8 });
++      putText(p, M, footY, 'Documento interno de controle de venda. Não é NF-e, NFC-e ou documento fiscal.', { size: 7.6, font: 'F1', gray: 0.45 });
++      putText(p, W - M, footY, `Página ${index + 1} de ${total}`, { size: 7.6, font: 'F1', align: 'right', gray: 0.45 });
++      if (index === total - 1 && r.sale.id) {
++        putText(p, M, footY + 11, `Identificador da venda: ${r.sale.id}`, { size: 7, font: 'F1', gray: 0.5 });
++      }
++    });
++
++    return assemblePdf(pages);
++  }
++
++  function pdfBytes(data, format) {
++    const r = normalize(data);
++    return format === 'a4' ? a4Pdf(r) : thermalPdf(r);
++  }
++
++  function pdfBlob(data, format) {
++    return new Blob([pdfBytes(data, format)], { type: 'application/pdf' });
++  }
++
++  function fileName(data, format) {
++    const r = normalize(data);
++    const number = String(r.sale.number || 0).padStart(6, '0');
++    return `comprovante-venda-${number}${format === 'a4' ? '-a4' : '-termico'}.pdf`;
++  }
++
++  function downloadPdf(data, format) {
++    const blob = pdfBlob(data, format);
++    const url = URL.createObjectURL(blob);
++    const link = document.createElement('a');
++    link.href = url;
++    link.download = fileName(data, format);
++    document.body.appendChild(link);
++    link.click();
++    link.remove();
++    setTimeout(() => URL.revokeObjectURL(url), 4000);
++  }
++
++  // ---------- Impressao (documento proprio, sem menus nem botoes) ----------
++
++  const PRINT_CSS = `
++    *{box-sizing:border-box}
++    html,body{margin:0;padding:0;background:#fff;color:#111;font-family:Arial,Helvetica,sans-serif}
++    .receipt-paper{color:#111;background:#fff}
++    .receipt-paper.thermal{width:80mm;max-width:80mm;margin:0 auto;padding:4mm 3mm;font-family:'Courier New',Courier,monospace;font-size:9.5pt;line-height:1.35}
++    .receipt-paper.a4{width:100%;max-width:190mm;margin:0 auto;padding:0;font-size:10.5pt}
++    .rc-head{text-align:center;margin-bottom:6px}
++    .rc-store{margin:0 0 2px;font-size:1.15em;line-height:1.2}
++    .receipt-paper.thermal .rc-store{font-size:1.22em;text-transform:uppercase;letter-spacing:.02em}
++    .rc-doc{margin:0;font-size:.92em;font-weight:700;letter-spacing:.06em}
++    .rc-muted{margin:0;color:#555;font-size:.85em}
++    .rc-rule{border-top:1px dashed #555;margin:6px 0}
++    .rc-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
++    .rc-row span:first-child{color:#333}
++    .rc-total{font-size:1.15em;font-weight:700;margin-top:4px}
++    .rc-sub{font-size:.9em;color:#444}
++    .rc-label{font-weight:700;text-align:center;margin:2px 0 4px;letter-spacing:.04em}
++    .rc-items{list-style:none;margin:0;padding:0}
++    .rc-item{padding:3px 0}
++    .rc-item-name{font-weight:600;overflow-wrap:anywhere}
++    .rc-item-line{display:flex;justify-content:space-between;gap:8px}
++    .rc-thanks{text-align:center;font-weight:700;margin:4px 0}
++    .rc-note{text-align:center;color:#555;font-size:.82em;margin:4px 0 0}
++    .rc-a4-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:10px}
++    .rc-a4-brand{display:flex;align-items:center;gap:12px}
++    .rc-a4-logo{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border:2px solid #111;border-radius:6px;font-weight:700;font-size:15px}
++    .rc-a4-head .rc-store{font-size:21px}
++    .rc-a4-doc{text-align:right}
++    .rc-a4-doc strong{display:block;font-size:11px;letter-spacing:.06em}
++    .rc-a4-doc span{font-size:10px;color:#444}
++    .rc-a4-rule{border-top:2px solid #111;margin:0 0 12px}
++    .rc-a4-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 28px;margin:0 0 16px}
++    .rc-a4-meta dt{font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:#555;margin:0 0 2px}
++    .rc-a4-meta dd{margin:0;font-size:10.5pt;font-weight:600}
++    .rc-table{width:100%;border-collapse:collapse;margin-bottom:14px}
++    .rc-table th{background:#eee;text-align:left;font-size:8.5px;letter-spacing:.04em;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid #999}
++    .rc-table td{padding:7px 8px;border-bottom:1px solid #ddd;vertical-align:top}
++    .rc-table .num{text-align:right;white-space:nowrap}
++    .rc-table.compact th,.rc-table.compact td{padding:5px 6px;font-size:9pt}
++    .rc-code{display:block;font-size:8pt;color:#555}
++    .rc-a4-bottom{display:grid;grid-template-columns:1.1fr .9fr;gap:18px;align-items:start}
++    .rc-a4-pay h2{font-size:9px;letter-spacing:.05em;text-transform:uppercase;margin:0 0 6px;color:#333}
++    .rc-summary-box,.rc-a4-totals{background:#f4f4f4;border-radius:6px;padding:10px 12px}
++    .rc-sum-row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:10pt}
++    .rc-sum-total{border-top:1px solid #999;margin-top:4px;padding-top:6px;font-size:12.5pt;font-weight:700}
++    .rc-a4-thanks{margin:14px 0 0;padding:10px;border:1px dashed #999;border-radius:6px;text-align:center;font-style:italic}
++    .rc-a4-foot{margin-top:22px;padding-top:8px;border-top:1px solid #bbb;color:#555;font-size:8pt;text-align:center}
++    .rc-a4-foot p{margin:2px 0}
++    .rc-id{font-size:7.5pt}
++    @page{margin:4mm}
++    @media print{html,body{width:auto;height:auto}}
++  `;
++
++  function print(data, format) {
++    const style = format === 'a4'
++      ? `${PRINT_CSS}\n@page{size:A4;margin:12mm}`
++      : `${PRINT_CSS}\n@page{size:80mm auto;margin:2mm}\n.receipt-paper.thermal{width:auto;max-width:none;padding:0}`;
++    const doc = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
++      <title>Comprovante de venda</title><style>${style}</style></head>
++      <body>${html(data, format)}</body></html>`;
++
++    const frame = document.createElement('iframe');
++    frame.setAttribute('aria-hidden', 'true');
++    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
++    document.body.appendChild(frame);
++    const win = frame.contentWindow;
++    const cleanup = () => setTimeout(() => frame.remove(), 1000);
++    frame.addEventListener('load', () => {
++      try {
++        win.focus();
++        win.print();
++      } catch (err) {
++        // Navegador sem suporte: o comprovante continua disponivel no PDF.
++      }
++      cleanup();
++    }, { once: true });
++    const frameDoc = win.document;
++    frameDoc.open();
++    frameDoc.write(doc);
++    frameDoc.close();
++  }
++
++  return { normalize, html, pdfBytes, pdfBlob, fileName, downloadPdf, print,
++    money, qty, dateTime, methodLabel, methodLabelMap: METHOD_LABEL };
++})();
+diff --git a/public/shell.js b/public/shell.js
+index 94edf79..4c7f6a6 100644
+--- a/public/shell.js
++++ b/public/shell.js
+@@ -1,7 +1,9 @@
+ 'use strict';
+ 
+-// Estrutura comum das telas privadas: cabeçalho, menu lateral, navegação e
+-// janelas. Carregado antes do script de cada página.
++// Estrutura comum das telas privadas: cabeçalho, menu lateral, navegacao e
++// janelas. Carregado antes do script de cada pagina.
++// No modulo de caixa (body.shell-pdv) a barra lateral nao e criada: as telas
++// usam uma barra compacta propria com VOLTAR, INICIO, TROCAR SUPERMERCADO e SAIR.
+ 
+ const Shell = (() => {
+   const HOME = '/app.html';
+@@ -13,13 +15,19 @@ const Shell = (() => {
+   const HISTORY = '/historico.html';
+   const PDV = '/pdv.html';
+   const PAY = '/pagamento.html';
++  const RECEIPTS = '/comprovantes.html';
++  const RECEIPT = '/comprovante.html';
+   const KEY = 'sms.nav';
++  const MINIMAL = document.body.classList.contains('shell-pdv');
+ 
+   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
+     [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque',
+-    [PDV]: 'PDV - Frente de caixa', [PAY]: 'Recebimento' };
+-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV };
++    [PDV]: 'PDV - Frente de caixa', [PAY]: 'Recebimento',
++    [RECEIPTS]: 'Comprovantes de venda', [RECEIPT]: 'Comprovante de venda' };
++  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME,
++    [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV, [RECEIPTS]: HOME, [RECEIPT]: RECEIPTS };
+   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
++  const NAV_IDS = ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock', 'nav-receipts'];
+ 
+   const path = location.pathname;
+   let leaving = false;
+@@ -79,81 +87,137 @@ const Shell = (() => {
+     } catch (err) { /* sem armazenamento */ }
+   }
+ 
+-  // ---------- Marcação ----------
++  // ---------- Ícones (traço único, 24x24, mesma espessura) ----------
+ 
+   const ICONS = {
+-    menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+-    home: '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',
+-    store: '<path d="M4 10v10h16V10M3 4h18l1 6H2zM9 20v-6h6v6"/>',
+-    users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
+-    exit: '<path d="M10 4H4v16h6M15 8l5 4-5 4M20 12H9"/>',
+-    box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>'
++    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
++    back: '<path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>',
++    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
++    store: '<path d="M3.5 9 5 4h14l1.5 5"/><path d="M4.5 9v11h15V9"/><path d="M9 20v-6h6v6"/><path d="M8 4l-1 5M12 4v5M16 4l1 5"/>',
++    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2.1.8 3.5 2.5 3.5 5.2"/>',
++    exit: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
++    box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
++    cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2.5 3.5h2.6l2.6 12.2a1.8 1.8 0 0 0 1.8 1.4h8.9a1.8 1.8 0 0 0 1.8-1.4L21.5 7H6"/>',
++    search: '<circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-4.2-4.2"/>',
++    plus: '<path d="M12 5v14M5 12h14"/>',
++    minus: '<path d="M5 12h14"/>',
++    trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
++    refresh: '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/>',
++    receipt: '<path d="M5 3h14v18l-2.3-1.6L14.4 21 12 19.4 9.6 21l-2.3-1.6L5 21z"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
++    printer: '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
++    download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>',
++    upload: '<path d="M12 16V4"/><path d="M7 8l5-5 5 5"/><path d="M4 20h16"/>',
++    eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
++    maximize: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
++    minimize: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
++    history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 4v4h4"/><path d="M12 7.5V12l3 2"/>',
++    check: '<path d="M4 12.5l5 5L20 6.5"/>',
++    alert: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.2"/>',
++    barcode: '<path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14"/>',
++    wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><path d="M16 13.5h2"/>',
++    card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/>',
++    banknote: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.7"/><path d="M6 9.5v.2M18 14.5v.2"/>',
++    qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M20 14v.2M14 20v.2M20 17v4h-3"/>',
++    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
++    functions: '<path d="M17 4h-4a3 3 0 0 0-3 3v13a2 2 0 0 1-2 2H6"/><path d="M8 11h8"/>',
++    file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>'
+   };
+-  const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
++  const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
+   const current = (page) => (page === path ? ' aria-current="page"' : '');
+   const soon = (label) =>
+     `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
+ 
+-  document.body.insertAdjacentHTML('afterbegin', `
+-    <header class="topbar">
+-      <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
+-      <button id="back" class="ghost" type="button" hidden>← VOLTAR</button>
+-      <div class="crumb">
+-        <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
+-        <strong id="crumb-name">Nenhum supermercado selecionado</strong>
+-      </div>
+-      <nav class="actions" aria-label="Ações da sessão">
+-        <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
+-        <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
+-        <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
+-      </nav>
+-    </header>
+-    <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
+-      <div class="store">
+-        <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
+-        <div class="store-text">
+-          <strong id="store-name">Supermercado Simulator</strong>
+-          <span id="store-slug"></span>
++  if (MINIMAL) {
++    document.body.insertAdjacentHTML('afterbegin', `
++      <header class="pdv-bar" id="pdv-bar">
++        <div class="pdv-brand">
++          <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
++          <div class="store-text">
++            <strong id="store-name">Supermercado Simulator</strong>
++            <span id="store-slug"></span>
++          </div>
+         </div>
+-      </div>
+-      <nav class="nav" aria-label="Módulos">
+-        <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
+-        <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+-        <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
+-        <p class="side-title">Operação</p>
+-        <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('box')}PDV - Frente de caixa</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
+-        <p class="side-title">Gestão</p>
+-        ${soon('Financeiro')}${soon('Relatórios')}
+-      </nav>
+-      <div class="who"><span id="who">Carregando...</span></div>
+-    </aside>
+-    <div class="scrim" id="scrim" hidden></div>
+-  `);
++        <span class="pdv-tag" id="crumb-label">${PAGES[path] || 'PDV'}</span>
++        <div class="pdv-bar-tools" id="pdv-bar-tools"></div>
++        <nav class="pdv-nav" aria-label="Ações da sessão">
++          <button id="back" class="btn ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
++          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
++          <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
++          <button id="logout" class="btn ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
++        </nav>
++      </header>
++    `);
++  } else {
++    document.body.insertAdjacentHTML('afterbegin', `
++      <header class="topbar">
++        <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
++        <button id="back" class="ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
++        <div class="crumb">
++          <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
++          <strong id="crumb-name">Nenhum supermercado selecionado</strong>
++        </div>
++        <nav class="actions" aria-label="Ações da sessão">
++          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
++          <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
++          <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
++        </nav>
++      </header>
++      <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
++        <div class="store">
++          <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
++          <div class="store-text">
++            <strong id="store-name">Supermercado Simulator</strong>
++            <span id="store-slug"></span>
++          </div>
++        </div>
++        <nav class="nav" aria-label="Módulos">
++          <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
++          <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
++          <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
++          <p class="side-title">Operação</p>
++          <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('cart')}PDV - Frente de caixa</a><a href="${RECEIPTS}" id="nav-receipts"${current(RECEIPTS) || current(RECEIPT)}>${icon('receipt')}Comprovantes</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
++          <p class="side-title">Gestão</p>
++          ${soon('Financeiro')}${soon('Relatórios')}
++        </nav>
++        <div class="who"><span id="who">Carregando...</span></div>
++      </aside>
++      <div class="scrim" id="scrim" hidden></div>
++    `);
++  }
+ 
+   const $ = (id) => document.getElementById(id);
+ 
++  // Preenche botões marcados com data-icon="nome" (HTML das páginas).
++  for (const el of document.querySelectorAll('[data-icon]')) {
++    if (!el.querySelector('svg')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
++  }
++
+   function updateBack() {
+-    $('back').hidden = !backTarget();
++    const back = $('back');
++    if (back) back.hidden = !backTarget();
+   }
+ 
+   // ---------- Menu (tablet e celular) ----------
+ 
+   function menu(open) {
+     document.body.classList.toggle('menu-open', open);
+-    $('scrim').hidden = !open;
+-    $('menu-toggle').setAttribute('aria-expanded', String(open));
++    if ($('scrim')) $('scrim').hidden = !open;
++    if ($('menu-toggle')) $('menu-toggle').setAttribute('aria-expanded', String(open));
+   }
+ 
+-  $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
+-  $('scrim').addEventListener('click', () => menu(false));
+-  document.addEventListener('keydown', (event) => {
+-    if (event.key === 'Escape') menu(false);
+-  });
++  if (!MINIMAL) {
++    $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
++    $('scrim').addEventListener('click', () => menu(false));
++    document.addEventListener('keydown', (event) => {
++      if (event.key === 'Escape') menu(false);
++    });
++  }
+ 
+   // ---------- Ações ----------
+ 
+   function notify(text) {
+     const box = $('message');
++    if (!box) return;
+     box.textContent = text;
+     box.classList.remove('ok');
+     box.hidden = false;
+@@ -170,8 +234,10 @@ const Shell = (() => {
+     location.assign(target);
+   });
+ 
+-  for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) {
+-    $(id).addEventListener('click', (event) => {
++  for (const id of NAV_IDS) {
++    const el = $(id);
++    if (!el) continue;
++    el.addEventListener('click', (event) => {
+       if (hasStore !== false) return;
+       event.preventDefault();
+       menu(false);
+@@ -203,6 +269,7 @@ const Shell = (() => {
+   }
+ 
+   function fillLogo(box, sm) {
++    if (!box) return;
+     box.textContent = initials(sm.name);
+     if (!sm.logoUrl) return;
+     const img = document.createElement('img');
+@@ -215,16 +282,19 @@ const Shell = (() => {
+   function setSupermarket(sm) {
+     currentRequest += 1;
+     hasStore = Boolean(sm);
+-    for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) $(id).classList.toggle('off', !sm);
+-    $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
+-    $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
+-    $('store-slug').textContent = sm ? `@${sm.slug}` : '';
++    for (const id of NAV_IDS) {
++      const el = $(id);
++      if (el) el.classList.toggle('off', !sm);
++    }
++    if ($('crumb-name')) $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
++    if ($('store-name')) $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
++    if ($('store-slug')) $('store-slug').textContent = sm ? `@${sm.slug}` : '';
+     if (sm) {
+       fillLogo($('logo'), sm);
+       document.body.style.setProperty('--p', sm.primaryColor);
+       document.body.style.setProperty('--s', sm.secondaryColor);
+     } else {
+-      $('logo').textContent = 'SS';
++      if ($('logo')) $('logo').textContent = 'SS';
+       document.body.style.removeProperty('--p');
+       document.body.style.removeProperty('--s');
+     }
+@@ -244,8 +314,8 @@ const Shell = (() => {
+   }
+ 
+   function setUser(user) {
+-    $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+-    $('nav-users').hidden = user.role !== 'global_admin';
++    if ($('who')) $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
++    if ($('nav-users')) $('nav-users').hidden = user.role !== 'global_admin';
+   }
+ 
+   // ---------- Janelas (dialogs) ----------
+@@ -275,7 +345,7 @@ const Shell = (() => {
+       const back = document.createElement('button');
+       back.type = 'button';
+       back.className = 'ghost small dialog-back';
+-      back.textContent = '← VOLTAR';
++      back.innerHTML = `${icon('back')}<span>VOLTAR</span>`;
+       back.addEventListener('click', () => dialog.close());
+       dialog.prepend(back);
+ 
+@@ -310,5 +380,5 @@ const Shell = (() => {
+   updateBack();
+   setupDialogs();
+ 
+-  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean };
++  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon };
+ })();
+diff --git a/public/style.css b/public/style.css
+index 017ab0b..2505f6b 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -139,6 +139,8 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
+ .topbar button,.topbar .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:.85rem;white-space:nowrap}
+ .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+ .topbar .menu-toggle,.scrim{display:none}
++.topbar .icon,.dialog-back .icon{width:16px;height:16px}
++.topbar .btn,.topbar button{display:inline-flex;align-items:center;gap:6px}
+ .store{display:flex;align-items:center;gap:12px;padding:4px 8px 14px;border-bottom:1px solid #ffffff2b}
+ .store .sm-logo{width:48px;height:48px;font-size:1rem;color:var(--tinta)}
+ .store-text{display:flex;flex-direction:column;min-width:0}
+@@ -156,7 +158,7 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
+ 
+ .page-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px}
+ .head-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+-.dialog-back{margin-bottom:14px}
++.dialog-back{margin-bottom:14px;display:inline-flex;align-items:center;gap:6px}
+ .message::before{content:"! ";font-weight:700}
+ .message.ok::before{content:"✓ "}
+ 
+diff --git a/public/supermercados.html b/public/supermercados.html
+index 433b58d..d94965f 100644
+--- a/public/supermercados.html
++++ b/public/supermercados.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Seus supermercados - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/public/usuarios.html b/public/usuarios.html
+index c872f22..ae09b21 100644
+--- a/public/usuarios.html
++++ b/public/usuarios.html
+@@ -5,6 +5,10 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex">
+   <title>Usuários - Supermercado Simulator</title>
++  <link rel="icon" href="/favicon.ico" sizes="any">
++  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
++  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
++  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="shell">
+diff --git a/server.js b/server.js
+index 4b8de98..4a84370 100644
+--- a/server.js
++++ b/server.js
+@@ -20,6 +20,7 @@ const ROUTES = {
+   '/api/auth/me': './api/auth/me.js',
+   '/api/users': './api/users.js',
+   '/api/products': './api/products.js',
++  '/api/receipts': './api/receipts.js',
+   '/api/stock': './api/stock.js',
+   '/api/supermarkets': './api/supermarkets/index.js',
+   '/api/supermarkets/save': './api/supermarkets/save.js',
+diff --git a/sql/009_receipts.sql b/sql/009_receipts.sql
+new file mode 100644
+index 0000000..db6cde5
+--- /dev/null
++++ b/sql/009_receipts.sql
+@@ -0,0 +1,210 @@
++-- =============================================================
++-- Supermercado Simulator - Etapa 7: Comprovante interno de venda
++-- Requisito: sql/001 a 008 ja executados.
++-- Como executar: Supabase > SQL Editor > cole tudo > Run.
++-- Nao apaga nem altera dados. Pode rodar mais de uma vez.
++-- Comprovante INTERNO: nao e NF-e, NFC-e nem documento fiscal.
++-- =============================================================
++begin;
++
++-- Mensagem final personalizavel do comprovante, por partida.
++create table if not exists public.store_settings (
++  supermarket_id uuid primary key references public.supermarkets (id) on delete restrict,
++  receipt_footer text,
++  updated_at     timestamptz not null default now(),
++  constraint store_settings_footer_size check (
++    receipt_footer is null or char_length(receipt_footer) <= 200
++  )
++);
++
++-- Um comprovante por venda. O conteudo e um retrato gravado no momento da venda.
++create table if not exists public.sale_receipts (
++  id             uuid primary key default gen_random_uuid(),
++  supermarket_id uuid        not null,
++  sale_id        uuid        not null,
++  sale_number    bigint      not null,
++  payload        jsonb       not null,
++  created_at     timestamptz not null default now(),
++  constraint sale_receipts_sale_key unique (supermarket_id, sale_id),
++  constraint sale_receipts_number_key unique (supermarket_id, sale_number),
++  constraint sale_receipts_sale_fkey foreign key (supermarket_id, sale_id)
++    references public.sales (supermarket_id, id) on delete restrict
++);
++
++-- Snapshot completo da venda, montado somente com dados do banco.
++create or replace function public.sale_receipt_json(p_supermarket uuid, p_sale_id uuid)
++returns jsonb language sql stable security definer set search_path = '' as $$
++  select jsonb_build_object(
++    'version', 1,
++    'supermarket', jsonb_build_object(
++      'id', sm.id, 'name', sm.name, 'slug', sm.slug),
++    'sale', jsonb_build_object(
++      'id', s.id, 'number', s.number, 'createdAt', s.created_at,
++      'operator', s.created_by_name, 'total', s.total, 'received', s.received,
++      'change', s.change_due, 'discount', 0),
++    'items', coalesce((
++      select jsonb_agg(jsonb_build_object(
++          'line', i.line, 'name', i.name, 'barcode', i.barcode, 'unit', i.unit,
++          'quantity', i.quantity, 'price', i.unit_price, 'subtotal', i.subtotal)
++        order by i.line)
++      from public.sale_items i
++      where i.supermarket_id = s.supermarket_id and i.sale_id = s.id), '[]'::jsonb),
++    'payments', coalesce((
++      select jsonb_agg(jsonb_build_object(
++          'line', p.line, 'method', p.method, 'amount', p.amount,
++          'received', p.received, 'change', p.change_due)
++        order by p.line)
++      from public.sale_payments p
++      where p.supermarket_id = s.supermarket_id and p.sale_id = s.id), '[]'::jsonb),
++    'footer', (
++      select nullif(btrim(coalesce(st.receipt_footer, '')), '')
++      from public.store_settings st
++      where st.supermarket_id = s.supermarket_id)
++  )
++  from public.sales s
++  join public.supermarkets sm on sm.id = s.supermarket_id
++  where s.id = p_sale_id and s.supermarket_id = p_supermarket;
++$$;
++
++-- Devolve o comprovante da venda; cria uma unica vez se ainda nao existir.
++create or replace function public.ensure_sale_receipt(p_supermarket uuid, p_sale_id uuid)
++returns jsonb language plpgsql security definer set search_path = '' as $$
++declare
++  v_payload jsonb;
++  v_number  bigint;
++begin
++  if p_supermarket is null or p_sale_id is null then return null; end if;
++
++  select payload into v_payload from public.sale_receipts
++   where supermarket_id = p_supermarket and sale_id = p_sale_id;
++  if found then return v_payload; end if;
++
++  v_payload := public.sale_receipt_json(p_supermarket, p_sale_id);
++  if v_payload is null then return null; end if;
++  v_number := (v_payload->'sale'->>'number')::bigint;
++
++  insert into public.sale_receipts (supermarket_id, sale_id, sale_number, payload)
++  values (p_supermarket, p_sale_id, v_number, v_payload)
++  on conflict (supermarket_id, sale_id) do nothing;
++
++  select payload into v_payload from public.sale_receipts
++   where supermarket_id = p_supermarket and sale_id = p_sale_id;
++  return v_payload;
++end;
++$$;
++
++-- Toda venda concluida ganha seu comprovante ao confirmar a transacao.
++create or replace function public.sale_receipts_after_insert()
++returns trigger language plpgsql security definer set search_path = '' as $$
++declare
++  v_payload jsonb;
++begin
++  v_payload := public.sale_receipt_json(new.supermarket_id, new.id);
++  if v_payload is null then return null; end if;
++  insert into public.sale_receipts (supermarket_id, sale_id, sale_number, payload)
++  values (new.supermarket_id, new.id, new.number, v_payload)
++  on conflict (supermarket_id, sale_id) do nothing;
++  return null;
++end;
++$$;
++
++drop trigger if exists sales_receipt_create on public.sales;
++create constraint trigger sales_receipt_create
++  after insert on public.sales
++  deferrable initially deferred
++  for each row execute function public.sale_receipts_after_insert();
++
++-- Comprovante pela numeracao da venda, sempre filtrado pela partida.
++create or replace function public.get_sale_receipt(p_supermarket uuid, p_number bigint)
++returns jsonb language plpgsql security definer set search_path = '' as $$
++declare
++  v_sale uuid;
++begin
++  if p_supermarket is null or p_number is null or p_number < 1 then return null; end if;
++  select id into v_sale from public.sales
++   where supermarket_id = p_supermarket and number = p_number;
++  if not found then return null; end if;
++  return public.ensure_sale_receipt(p_supermarket, v_sale);
++end;
++$$;
++
++-- Historico de comprovantes da partida: busca por numero/operador e periodo.
++create or replace function public.list_sale_receipts(
++  p_supermarket uuid, p_query text default null,
++  p_from timestamptz default null, p_to timestamptz default null,
++  p_page integer default 1, p_page_size integer default 20)
++returns jsonb language sql stable security definer set search_path = '' as $$
++  with filtered as (
++    select s.id, s.number, s.created_at, s.created_by_name, s.total,
++           s.received, s.change_due,
++           (select count(*) from public.sale_items i
++             where i.supermarket_id = s.supermarket_id and i.sale_id = s.id) as item_count,
++           (select coalesce(jsonb_agg(distinct p.method), '[]'::jsonb)
++              from public.sale_payments p
++             where p.supermarket_id = s.supermarket_id and p.sale_id = s.id) as methods
++      from public.sales s
++     where s.supermarket_id = p_supermarket
++       and (p_from is null or s.created_at >= p_from)
++       and (p_to is null or s.created_at < p_to)
++       and (coalesce(btrim(p_query), '') = ''
++         or s.number::text like btrim(p_query) || '%'
++         or s.created_by_name ilike '%' || btrim(p_query) || '%')
++  ),
++  paged as (
++    select * from filtered
++     order by number desc
++     limit greatest(least(coalesce(p_page_size, 20), 50), 1)
++    offset (greatest(coalesce(p_page, 1), 1) - 1)
++           * greatest(least(coalesce(p_page_size, 20), 50), 1)
++  )
++  select jsonb_build_object(
++    'total', (select count(*) from filtered),
++    'page', greatest(coalesce(p_page, 1), 1),
++    'pageSize', greatest(least(coalesce(p_page_size, 20), 50), 1),
++    'receipts', coalesce((
++      select jsonb_agg(jsonb_build_object(
++          'saleId', id, 'number', number, 'createdAt', created_at,
++          'operator', created_by_name, 'total', total, 'received', received,
++          'change', change_due, 'itemCount', item_count, 'methods', methods)
++        order by number desc)
++      from paged), '[]'::jsonb)
++  );
++$$;
++
++-- Comprovantes sao imutaveis, como a venda.
++do $$
++begin
++  if not exists (select 1 from pg_trigger
++      where tgname = 'sale_receipts_no_change'
++        and tgrelid = 'public.sale_receipts'::regclass) then
++    execute 'create trigger sale_receipts_no_change before update or delete on public.sale_receipts for each row execute function public.sales_immutable()';
++  end if;
++end;
++$$;
++
++-- Acesso somente pelo backend.
++alter table public.store_settings enable row level security;
++alter table public.sale_receipts enable row level security;
++revoke all on table public.store_settings, public.sale_receipts
++  from public, anon, authenticated;
++grant select, insert, update on table public.store_settings to service_role;
++grant select on table public.sale_receipts to service_role;
++
++revoke all on function public.sale_receipt_json(uuid, uuid)
++  from public, anon, authenticated;
++revoke all on function public.ensure_sale_receipt(uuid, uuid)
++  from public, anon, authenticated;
++revoke all on function public.sale_receipts_after_insert()
++  from public, anon, authenticated;
++revoke all on function public.get_sale_receipt(uuid, bigint)
++  from public, anon, authenticated;
++revoke all on function public.list_sale_receipts(uuid, text, timestamptz, timestamptz, integer, integer)
++  from public, anon, authenticated;
++
++grant execute on function public.get_sale_receipt(uuid, bigint) to service_role;
++grant execute on function public.list_sale_receipts(uuid, text, timestamptz, timestamptz, integer, integer)
++  to service_role;
++
++commit;
++
++notify pgrst, 'reload schema';
+diff --git a/sql/tests/009_verificacao.sql b/sql/tests/009_verificacao.sql
+new file mode 100644
+index 0000000..74bde12
+--- /dev/null
++++ b/sql/tests/009_verificacao.sql
+@@ -0,0 +1,84 @@
++-- =============================================================
++-- Teste do comprovante de venda. Rode no SQL Editor apos o 009.
++-- NADA e gravado: o bloco termina com um erro proposital, que desfaz
++-- tudo. O resultado esperado e a mensagem:
++--     SUCESSO_7: todos os testes passaram
++-- Qualquer outra mensagem indica falha.
++-- =============================================================
++do $$
++declare
++  u uuid; a uuid; b uuid; p1 uuid; p2 uuid;
++  req uuid := gen_random_uuid();
++  items jsonb; pay jsonb; r jsonb; rc jsonb; rc2 jsonb; lst jsonb;
++  n integer;
++begin
++  select id into u from public.users limit 1;
++  if u is null then raise exception 'FALHOU: nenhum usuario cadastrado'; end if;
++
++  insert into public.supermarkets (slug, name, status)
++    values ('teste7-' || substr(gen_random_uuid()::text, 1, 8), 'Teste 7 A', 'active') returning id into a;
++  insert into public.supermarkets (slug, name, status)
++    values ('teste7-' || substr(gen_random_uuid()::text, 1, 8), 'Teste 7 B', 'active') returning id into b;
++  insert into public.products (supermarket_id, barcode, name, sale_price, stock_qty)
++    values (a, 'TESTE71', 'Produto um', 10.00, 10) returning id into p1;
++  insert into public.products (supermarket_id, barcode, name, sale_price, stock_qty, unit)
++    values (a, 'TESTE72', 'Produto peso', 6.99, 5, 'KG') returning id into p2;
++
++  -- Mensagem final configuravel
++  insert into public.store_settings (supermarket_id, receipt_footer)
++    values (a, 'Obrigado pela preferencia!') on conflict (supermarket_id) do update
++    set receipt_footer = excluded.receipt_footer;
++
++  items := jsonb_build_array(jsonb_build_object('id', p1, 'quantity', 2),
++                             jsonb_build_object('id', p2, 'quantity', 1.235));
++  pay := '[{"method":"cash","value":50}]';
++  r := public.finalize_sale(a, u, req, items, pay, 28.63);
++
++  -- Comprovante criado a partir da venda
++  rc := public.get_sale_receipt(a, (r->>'number')::bigint);
++  if rc is null then raise exception 'FALHOU: comprovante ausente'; end if;
++  if (rc->'sale'->>'number')::bigint <> (r->>'number')::bigint
++     or (rc->'sale'->>'total')::numeric <> 28.63
++     or (rc->'sale'->>'change')::numeric <> 21.37
++     or rc->'supermarket'->>'name' <> 'Teste 7 A'
++     or jsonb_array_length(rc->'items') <> 2
++     or jsonb_array_length(rc->'payments') <> 1
++     or rc->>'footer' <> 'Obrigado pela preferencia!' then
++    raise exception 'FALHOU: conteudo do comprovante %', rc;
++  end if;
++
++  -- Nao duplica para a mesma venda
++  rc2 := public.get_sale_receipt(a, (r->>'number')::bigint);
++  select count(*) into n from public.sale_receipts where supermarket_id = a;
++  if rc2->'sale'->>'id' <> rc->'sale'->>'id' or n <> 1 then
++    raise exception 'FALHOU: comprovante duplicado %', n; end if;
++
++  -- Isolamento entre partidas
++  rc2 := public.get_sale_receipt(b, (r->>'number')::bigint);
++  if rc2 is not null then raise exception 'FALHOU: partida B leu comprovante de A'; end if;
++  lst := public.list_sale_receipts(b, null, null, null, 1, 20);
++  if (lst->>'total')::int <> 0 then raise exception 'FALHOU: lista de B nao esta vazia'; end if;
++
++  -- Historico da partida
++  lst := public.list_sale_receipts(a, null, null, null, 1, 20);
++  if (lst->>'total')::int <> 1
++     or (lst->'receipts'->0->>'number')::bigint <> (r->>'number')::bigint then
++    raise exception 'FALHOU: historico %', lst; end if;
++
++  -- Comprovante imutavel
++  begin
++    update public.sale_receipts set payload = '{}'::jsonb where supermarket_id = a;
++    raise exception 'FALHOU: comprovante editado';
++  exception when others then
++    if sqlerrm <> 'VENDA_IMUTAVEL' then raise; end if;
++  end;
++  begin
++    delete from public.sale_receipts where supermarket_id = a;
++    raise exception 'FALHOU: comprovante excluido';
++  exception when others then
++    if sqlerrm <> 'VENDA_IMUTAVEL' then raise; end if;
++  end;
++
++  raise exception 'SUCESSO_7: todos os testes passaram';
++end;
++$$;

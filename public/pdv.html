@@ -4,57 +4,120 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>PDV - Supermercado Simulator</title>
+  <meta name="theme-color" content="#0e3b2c">
+  <title>PDV - Frente de caixa - Supermercado Simulator</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/pdv.css">
 </head>
-<body class="shell">
-  <main class="page">
-    <p id="loading" class="meta" role="status">Carregando...</p>
+<body class="shell-pdv pdv-page">
+  <main class="pdv-main">
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Preparando o caixa...</strong>
+      <span class="meta">Conferindo sessão, supermercado e catálogo de produtos.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
-    <div id="content" hidden>
-      <div class="page-head">
-        <div>
-          <h1>Frente de caixa</h1>
-          <p class="meta">Partida: <strong id="pdv-store"></strong> &nbsp; Operador: <strong id="pdv-operator"></strong></p>
-        </div>
-      </div>
+    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
 
-      <section id="pdv-start" class="empty">
-        <p>Caixa livre.</p>
-        <button id="start" type="button">Iniciar venda</button>
+    <div id="content" hidden>
+      <section id="pdv-start" class="pdv-idle" aria-labelledby="idle-title">
+        <div class="pdv-idle-card">
+          <span class="pdv-idle-icon" data-icon="cart" aria-hidden="true"></span>
+          <p class="pdv-eyebrow">Frente de caixa</p>
+          <h1 id="idle-title">Caixa livre</h1>
+          <p class="meta">Inicie uma venda para pesquisar produtos e montar o carrinho.</p>
+          <dl class="pdv-idle-info">
+            <div><dt>Supermercado</dt><dd id="pdv-store">-</dd></div>
+            <div><dt>Operador</dt><dd id="pdv-operator">-</dd></div>
+            <div><dt>Data</dt><dd id="pdv-date">-</dd></div>
+          </dl>
+          <button id="start" class="pdv-primary pdv-start-btn" type="button" data-icon="cart">Iniciar venda</button>
+          <p class="pdv-shortcuts">
+            <span><kbd>F2</kbd> Pagar</span>
+            <span><kbd>F3</kbd> Buscar</span>
+            <span>Leitor de código adiciona direto</span>
+          </p>
+        </div>
       </section>
 
-      <div id="pdv-sale" class="pdv" hidden>
-        <section aria-labelledby="search-title">
-          <h2 id="search-title">Produtos</h2>
+      <div id="pdv-sale" class="pdv-workspace" hidden>
+        <section class="pdv-panel pdv-catalog" aria-labelledby="search-title">
+          <header class="pdv-panel-head">
+            <div>
+              <h2 id="search-title">Produtos</h2>
+              <p id="found-note" class="meta" role="status"></p>
+            </div>
+          </header>
           <form id="search-form" role="search" class="pdv-search">
-            <input id="q" type="search" maxlength="80" autocomplete="off" aria-label="Pesquisar por nome ou código de barras" placeholder="Nome ou código de barras">
-            <button type="submit">Buscar</button>
+            <div class="pdv-search-field">
+              <span class="pdv-search-icon" data-icon="search" aria-hidden="true"></span>
+              <input id="q" type="search" maxlength="80" autocomplete="off"
+                     aria-label="Pesquisar por nome ou código de barras"
+                     placeholder="Nome ou código de barras">
+            </div>
+            <button type="submit" class="pdv-search-btn" data-icon="search">Buscar</button>
           </form>
-          <p id="found-note" class="meta" role="status"></p>
-          <ul id="found" class="pdv-found"></ul>
+          <div class="pdv-results-wrap">
+            <div id="found-loading" class="skeleton-list" hidden aria-hidden="true">
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+            </div>
+            <ul id="found" class="pdv-results" aria-live="polite"></ul>
+            <p id="found-empty" class="pdv-empty" hidden></p>
+          </div>
         </section>
 
-        <section class="pdv-cart" aria-labelledby="cart-title">
-          <div class="pdv-cart-head">
-            <h2 id="cart-title">Carrinho</h2>
-            <button id="refresh" class="ghost small" type="button">Atualizar</button>
-            <button id="clear" class="ghost small danger" type="button">Limpar carrinho</button>
-          </div>
+        <section class="pdv-panel pdv-cart" aria-labelledby="cart-title">
+          <header class="pdv-panel-head">
+            <div>
+              <h2 id="cart-title">Carrinho</h2>
+              <p id="count" class="meta" role="status">0 itens</p>
+            </div>
+            <div class="pdv-head-tools">
+              <button id="refresh" class="ghost small" type="button" data-icon="refresh"
+                      title="Atualizar preços e estoque">Atualizar</button>
+              <button id="clear" class="ghost small danger" type="button" data-icon="trash"
+                      title="Limpar carrinho">Limpar</button>
+            </div>
+          </header>
           <p id="cart-message" class="message" role="alert" hidden></p>
-          <p id="cart-empty" class="meta">Carrinho vazio. Busque um produto ou leia o código de barras.</p>
-          <ul id="lines" class="pdv-lines"></ul>
-          <div class="pdv-total">
-            <span id="count">0 itens</span>
-            <span class="pdv-total-label">Total</span>
-            <output id="total" aria-live="polite">R$ 0,00</output>
+          <div class="pdv-cart-body">
+            <div id="cart-loading" class="cart-skeleton" hidden aria-hidden="true">
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+              <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+            </div>
+            <div id="cart-empty" class="pdv-empty">
+              <span class="pdv-empty-icon" data-icon="cart" aria-hidden="true"></span>
+              <p>Carrinho vazio</p>
+              <span class="meta">Busque um produto ou leia o código de barras para começar.</span>
+            </div>
+            <ul id="lines" class="pdv-lines"></ul>
           </div>
-          <button id="pay" class="pdv-pay" type="button" disabled>Pagar (F2)</button>
+          <footer class="pdv-summary">
+            <div class="pdv-summary-row">
+              <span>Itens no carrinho</span>
+              <strong id="count-summary">0</strong>
+            </div>
+            <div class="pdv-summary-total">
+              <span>Total</span>
+              <output id="total" aria-live="polite">R$ 0,00</output>
+            </div>
+            <button id="pay" class="pdv-primary pdv-pay" type="button" data-icon="wallet" disabled>
+              Pagar <kbd>F2</kbd>
+            </button>
+          </footer>
         </section>
       </div>
     </div>
   </main>
+
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
   <script src="/pdv.js"></script>

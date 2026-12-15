@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0e3b2c">
+  <title>Comprovante de venda - Supermercado Simulator</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/pdv.css">
+</head>
+<body class="shell-pdv receipt-page">
+  <main class="receipt-main">
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando comprovante...</strong>
+      <span class="meta">Buscando os dados registrados desta venda.</span>
+    </div>
+    <p id="message" class="message" role="alert" hidden></p>
+    <div class="head-actions receipt-error-actions">
+      <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
+      <a id="to-history" class="btn ghost" href="/comprovantes.html" hidden data-icon="history">Ver histórico de comprovantes</a>
+    </div>
+
+    <div id="content" hidden>
+      <section class="receipt-toolbar" aria-label="Ações do comprovante">
+        <div class="receipt-toolbar-info">
+          <p class="pdv-eyebrow">Comprovante interno</p>
+          <h1 id="receipt-heading">Comprovante de venda</h1>
+          <p class="meta">Não é NF-e, NFC-e ou documento fiscal.</p>
+        </div>
+        <div class="receipt-tools">
+          <div class="segmented" role="group" aria-label="Formato do comprovante">
+            <button type="button" id="fmt-thermal" class="ghost small" aria-pressed="true" data-icon="receipt">Térmico 80 mm</button>
+            <button type="button" id="fmt-a4" class="ghost small" aria-pressed="false" data-icon="file">Folha A4</button>
+          </div>
+          <button type="button" id="print" class="ghost" data-icon="printer" disabled>Imprimir</button>
+          <button type="button" id="preview-pdf" class="ghost" data-icon="eye" disabled>Visualizar PDF</button>
+          <button type="button" id="download-pdf" class="pdv-primary" data-icon="download" disabled>Baixar PDF</button>
+        </div>
+      </section>
+
+      <div class="receipt-stage">
+        <div id="receipt-loading" class="receipt-skeleton" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Carregando comprovante...</span>
+        </div>
+        <div id="receipt-paper-host" class="receipt-paper-host" hidden></div>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="pdf-dialog" class="dialog dialog-pdf" aria-labelledby="pdf-dialog-title">
+    <div class="pdf-dialog-bar">
+      <strong id="pdf-dialog-title">Prévia do PDF</strong>
+      <button type="button" class="ghost small" id="pdf-download" data-icon="download">Baixar PDF</button>
+    </div>
+    <iframe id="pdf-frame" title="Prévia do comprovante em PDF"></iframe>
+  </dialog>
+
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/recibo.js"></script>
+  <script src="/comprovante.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0e3b2c">
+  <title>Comprovantes de venda - Supermercado Simulator</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/pdv.css">
+</head>
+<body class="shell-pdv receipts-page">
+  <main class="receipts-main">
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando comprovantes...</strong>
+      <span class="meta">Consultando as vendas registradas nesta partida.</span>
+    </div>
+    <p id="message" class="message" role="alert" hidden></p>
+    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
+
+    <div id="content" hidden>
+      <header class="receipts-head">
+        <div>
+          <p class="pdv-eyebrow">Histórico</p>
+          <h1>Comprovantes de venda</h1>
+          <p class="meta">Consulte, imprima ou baixe o PDF dos comprovantes internos desta partida.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn ghost" href="/pdv.html" data-icon="cart">Abrir PDV</a>
+        </div>
+      </header>
+
+      <section class="pdv-panel receipts-filters" aria-label="Filtros do histórico">
+        <div class="field">
+          <label for="r-search">Buscar</label>
+          <input id="r-search" type="search" maxlength="60" autocomplete="off"
+                 placeholder="Número da venda ou operador">
+        </div>
+        <div class="field">
+          <label for="r-from">De</label>
+          <input id="r-from" type="date">
+        </div>
+        <div class="field">
+          <label for="r-to">Até</label>
+          <input id="r-to" type="date">
+        </div>
+      </section>
+
+      <section class="pdv-panel receipts-list-panel" aria-label="Lista de comprovantes">
+        <div id="list-loading" class="skeleton-list" hidden aria-hidden="true">
+          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+          <div class="skeleton-row"><span class="skeleton sk-title"></span><span class="skeleton sk-sub"></span></div>
+        </div>
+        <div class="table-wrap receipts-table-wrap" id="table-wrap">
+          <table class="receipts-table">
+            <thead>
+              <tr>
+                <th>Venda</th><th>Data e hora</th><th>Operador</th><th class="num">Itens</th>
+                <th>Pagamento</th><th class="num">Total</th><th class="num">Troco</th><th>Ações</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="empty" class="pdv-empty" hidden></p>
+        <div class="pager">
+          <button id="prev" class="ghost small" type="button" data-icon="back">Anterior</button>
+          <span id="count" class="meta"></span>
+          <button id="next" class="ghost small" type="button">Próxima</button>
+        </div>
+      </section>
+
+      <section class="pdv-panel receipt-settings" id="settings" hidden aria-labelledby="settings-title">
+        <header class="pdv-panel-head">
+          <div>
+            <h2 id="settings-title">Mensagem final do comprovante</h2>
+            <p class="meta">Aparece no rodapé dos próximos comprovantes desta partida.</p>
+          </div>
+        </header>
+        <form id="footer-form" class="receipt-settings-form">
+          <div class="field">
+            <label for="footer-text">Mensagem (até 200 caracteres)</label>
+            <input id="footer-text" maxlength="200" autocomplete="off" placeholder="Ex.: Obrigado pela preferência!">
+          </div>
+          <button type="submit" id="footer-save" class="pdv-primary" data-icon="check">Salvar mensagem</button>
+          <p id="footer-message" class="message" role="alert" hidden></p>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/shell.js"></script>
+  <script src="/common.js"></script>
+  <script src="/comprovantes.js"></script>
+</body>
+</html>

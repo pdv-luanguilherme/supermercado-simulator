@@ -14,6 +14,9 @@ let cart = null;
 let method = 'cash';
 let approved = []; // PIX e cartoes aprovados: { method, cents }
 let saving = false;
+let receipt = null;
+let receiptNumber = null;
+let receiptRequest = 0;
 
 const brl = (cents) => money.format(cents / 100);
 
@@ -22,6 +25,10 @@ function element(tag, text, className) {
   if (text !== undefined) el.textContent = text;
   if (className) el.className = className;
   return el;
+}
+
+function setButtonLabel(button, iconName, label) {
+  button.innerHTML = `${Shell.icon(iconName)}<span>${label}</span>`;
 }
 
 // "50", "50,5", "1.234,56". Devolve centavos, null se vazio, NaN se invalido.
@@ -83,7 +90,8 @@ function render() {
   $('received').textContent = received ? `Recebido: ${brl(received)}` : '';
   $('balance').textContent = difference < 0 ? `Falta ${brl(-difference)}`
     : difference > 0 ? `Troco ${brl(difference)}` : 'Valor completo';
-  $('balance').className = difference < 0 ? 'low' : '';
+  $('balance').className = difference < 0 ? 'pay-missing low'
+    : difference > 0 ? 'pay-change' : 'pay-exact';
   showMessage(error, false, $('pay-message'));
   $('finish').disabled = saving || Boolean(error) || difference < 0;
 }
@@ -102,7 +110,7 @@ function choose(next) {
     $('sim-title').textContent = pix ? 'PIX SIMULADO: não há QR Code nem transferência.'
       : `${NAMES[method]} SIMULADO: nenhuma operadora é consultada.`;
     $('value').value = ((Math.max(total - received, 0)) / 100).toFixed(2).replace('.', ',');
-    $('approve').textContent = pix ? 'Confirmar PIX simulado' : 'Simular aprovação';
+    setButtonLabel($('approve'), 'check', pix ? 'Confirmar PIX simulado' : 'Simular aprovação');
     $('decline').hidden = pix;
   }
   render();
@@ -123,6 +131,38 @@ function approve() {
   render();
 }
 
+// ---------- Comprovante ----------
+
+function setReceiptLoading(open) {
+  $('receipt-loading').hidden = !open;
+  $('receipt-retry').hidden = true;
+  if (open) {
+    $('print-receipt').disabled = true;
+    $('pdf-receipt').disabled = true;
+  }
+}
+
+async function loadReceipt(number) {
+  const current = ++receiptRequest;
+  receipt = null;
+  setReceiptLoading(true);
+  showMessage('', false, $('receipt-message'));
+  try {
+    const params = new URLSearchParams({ supermarketId: store.id, sale: String(number) });
+    const data = await api(`/api/receipts?${params}`);
+    if (current !== receiptRequest) return;
+    receipt = data.receipt;
+    $('print-receipt').disabled = false;
+    $('pdf-receipt').disabled = false;
+  } catch (err) {
+    if (current !== receiptRequest) return;
+    showMessage(`Não foi possível gerar o comprovante. ${err.message}`, false, $('receipt-message'));
+    $('receipt-retry').hidden = false;
+  } finally {
+    if (current === receiptRequest) $('receipt-loading').hidden = true;
+  }
+}
+
 // ---------- Conclusao ----------
 
 function showDone(sale) {
@@ -138,7 +178,6 @@ function showDone(sale) {
   $('done-total').textContent = money.format(sale.total);
   const rows = [
     ['Venda', `nº ${sale.number}`],
-    ['Identificador', sale.id],
     ['Data e hora', new Date(sale.createdAt).toLocaleString('pt-BR')],
     ['Operador', sale.operator],
     ['Pagamento', sale.payments.map((p) => `${NAMES[p.method]} ${money.format(p.received)}`).join(' + ')],
@@ -148,6 +187,10 @@ function showDone(sale) {
   $('done-data').replaceChildren(...rows.flatMap(([k, v]) => [element('dt', k), element('dd', v)]));
   $('details').replaceChildren(...sale.items.map((i) => lineItem(
     `${amount.format(i.quantity)} ${i.unit} x ${money.format(i.price)} - ${i.name}`, money.format(i.subtotal))));
+
+  receiptNumber = sale.number;
+  $('view-receipt').href = `/comprovante.html?venda=${encodeURIComponent(sale.number)}`;
+  loadReceipt(sale.number);
   $('done-title').focus();
 }
 
@@ -155,7 +198,7 @@ function showDone(sale) {
 function setPending(open, canDiscard) {
   $('fields').disabled = open;
   $('discard').hidden = !(open && canDiscard);
-  $('finish').textContent = open ? 'Reenviar a mesma venda (F2)' : 'Concluir venda (F2)';
+  setButtonLabel($('finish'), 'check', open ? 'Reenviar a mesma venda (F2)' : 'Concluir venda (F2)');
   if (open) $('finish').disabled = saving;
 }
 
@@ -166,6 +209,7 @@ async function send(attempt) {
   saving = true;
   $('finish').disabled = true;
   $('fields').disabled = true;
+  $('finish').innerHTML = `<span class="spinner small" aria-hidden="true"></span><span>Concluindo venda...</span>`;
   try {
     // Gravado ANTES de enviar: se a resposta se perder, da para conferir.
     sessionStorage.setItem(pendingKey, JSON.stringify(attempt));
@@ -269,6 +313,19 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   $('form').requestSubmit();
 });
+
+$('print-receipt').addEventListener('click', () => {
+  if (!receipt) return;
+  Receipt.print(receipt, $('receipt-format').value);
+});
+$('pdf-receipt').addEventListener('click', () => {
+  if (!receipt) return;
+  Receipt.downloadPdf(receipt, $('receipt-format').value);
+});
+$('receipt-retry').addEventListener('click', () => {
+  if (receiptNumber !== null) loadReceipt(receiptNumber);
+});
+
 $('discard').addEventListener('click', () => {
   if (!window.confirm('Descartar esta tentativa de venda?')) return;
   sessionStorage.removeItem(pendingKey);
@@ -303,4 +360,6 @@ const start = () => openStorePage(async (sm) => {
   }
 });
 $('retry').addEventListener('click', start);
-start().then(() => { if (!$('checkout').hidden && !$('fields').disabled) $('cash').focus(); });
+start().then(() => {
+  if (!$('checkout').hidden && !$('fields').disabled) $('cash').focus();
+});

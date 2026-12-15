@@ -4,79 +4,160 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Recebimento - Supermercado Simulator</title>
+  <meta name="theme-color" content="#0e3b2c">
+  <title>Recebimento - PDV - Supermercado Simulator</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/pdv.css">
 </head>
-<body class="shell">
-  <main class="page">
-    <p id="loading" class="meta" role="status">Carregando...</p>
+<body class="shell-pdv pay-page">
+  <main class="pay-main">
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Abrindo o recebimento...</strong>
+      <span class="meta">Conferindo os itens e os preços da venda.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost" type="button" hidden data-icon="refresh">Tentar de novo</button>
+
     <div id="content" hidden>
 
-      <section id="checkout" class="pay" hidden>
-        <p class="meta">Pagamento simulado. Nenhuma cobrança real é feita.</p>
-        <div class="pay-total"><span>Total da compra</span><output id="total"></output></div>
-        <button id="toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="summary"></button>
-        <ul id="summary" class="pay-list" hidden></ul>
+      <section id="checkout" class="pay-layout" hidden>
+        <aside class="pdv-panel pay-order" aria-labelledby="order-title">
+          <header class="pdv-panel-head">
+            <div>
+              <h2 id="order-title">Resumo da compra</h2>
+              <p class="meta">Pagamento simulado. Nenhuma cobrança real é feita.</p>
+            </div>
+          </header>
+          <div class="pay-order-body">
+            <button id="toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="summary"></button>
+            <ul id="summary" class="pay-list" hidden></ul>
+          </div>
+          <div class="pay-order-total">
+            <span>Total da compra</span>
+            <output id="total" aria-live="polite">R$ 0,00</output>
+          </div>
+        </aside>
 
-        <form id="form" novalidate autocomplete="off">
-          <fieldset id="fields">
-            <legend>Forma de pagamento</legend>
-            <div class="pay-methods" id="methods">
-              <button type="button" class="ghost" data-method="cash" aria-pressed="true">Dinheiro</button>
-              <button type="button" class="ghost" data-method="pix" aria-pressed="false">PIX</button>
-              <button type="button" class="ghost" data-method="debit" aria-pressed="false">Débito</button>
-              <button type="button" class="ghost" data-method="credit" aria-pressed="false">Crédito</button>
+        <section class="pdv-panel pay-panel" aria-labelledby="pay-title">
+          <header class="pdv-panel-head">
+            <div>
+              <h2 id="pay-title">Recebimento</h2>
+              <p class="meta">Escolha a forma de pagamento e confira o valor recebido.</p>
             </div>
-            <div id="cash-box">
-              <label for="cash">Valor recebido em dinheiro</label>
-              <input id="cash" inputmode="decimal" placeholder="0,00">
-            </div>
-            <div id="electronic" class="pay-sim" hidden>
-              <strong id="sim-title"></strong>
-              <label for="value">Valor nesta forma</label>
-              <input id="value" inputmode="decimal">
-              <div class="head-actions">
-                <button type="button" id="approve"></button>
-                <button type="button" class="ghost danger" id="decline">Simular recusa</button>
+          </header>
+          <form id="form" novalidate autocomplete="off" class="pay-form">
+            <fieldset id="fields">
+              <legend class="sr-only">Forma de pagamento</legend>
+              <div class="pay-methods" id="methods">
+                <button type="button" class="pay-method" data-method="cash" aria-pressed="true" data-icon="banknote"><span>Dinheiro</span></button>
+                <button type="button" class="pay-method" data-method="pix" aria-pressed="false" data-icon="qr"><span>PIX</span></button>
+                <button type="button" class="pay-method" data-method="debit" aria-pressed="false" data-icon="card"><span>Débito</span></button>
+                <button type="button" class="pay-method" data-method="credit" aria-pressed="false" data-icon="card"><span>Crédito</span></button>
               </div>
-            </div>
-            <p id="result" class="message" role="status" hidden></p>
-            <ul id="payments" class="pay-list" hidden></ul>
-          </fieldset>
 
-          <div class="pay-balance" role="status">
-            <span id="received"></span>
-            <strong id="balance"></strong>
-          </div>
-          <p id="pay-message" class="message" role="alert" hidden></p>
-          <div class="pay-actions">
-            <button type="button" class="ghost" id="cancel">Cancelar e voltar ao PDV</button>
-            <button type="button" class="ghost danger" id="discard" hidden>Descartar tentativa</button>
-            <button type="submit" id="finish">Concluir venda (F2)</button>
-          </div>
-        </form>
+              <div id="cash-box" class="field pay-cash">
+                <label for="cash">Valor recebido em dinheiro</label>
+                <div class="pay-input-wrap">
+                  <span class="pay-prefix" aria-hidden="true">R$</span>
+                  <input id="cash" inputmode="decimal" placeholder="0,00">
+                </div>
+              </div>
+
+              <div id="electronic" class="pay-sim" hidden>
+                <strong id="sim-title"></strong>
+                <div class="field">
+                  <label for="value">Valor nesta forma</label>
+                  <div class="pay-input-wrap">
+                    <span class="pay-prefix" aria-hidden="true">R$</span>
+                    <input id="value" inputmode="decimal">
+                  </div>
+                </div>
+                <div class="head-actions">
+                  <button type="button" id="approve"></button>
+                  <button type="button" class="ghost danger" id="decline">Simular recusa</button>
+                </div>
+              </div>
+
+              <p id="result" class="message" role="status" hidden></p>
+              <ul id="payments" class="pay-list" hidden></ul>
+
+              <div class="pay-balance" role="status">
+                <span id="received"></span>
+                <strong id="balance"></strong>
+              </div>
+              <p id="pay-message" class="message" role="alert" hidden></p>
+
+              <div class="pay-actions">
+                <button type="button" class="ghost" id="cancel" data-icon="back">Cancelar e voltar ao PDV</button>
+                <button type="button" class="ghost danger" id="discard" hidden>Descartar tentativa</button>
+                <button type="submit" id="finish" class="pdv-primary" data-icon="check">Concluir venda (F2)</button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
       </section>
 
-      <section id="done" class="pay" hidden>
-        <div class="pay-done">
-          <span aria-hidden="true">✓</span>
-          <h1 id="done-title" tabindex="-1">Venda concluída</h1>
-          <output id="done-total"></output>
-        </div>
-        <dl id="done-data" class="pay-data"></dl>
-        <button id="details-toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="details">Ver detalhes da venda</button>
-        <ul id="details" class="pay-list" hidden></ul>
-        <div class="pay-actions">
-          <button type="button" class="ghost" id="to-pdv">Voltar ao PDV</button>
-          <button type="button" id="new-sale">Nova venda</button>
+      <section id="done" class="pay-done-wrap" hidden>
+        <div class="pdv-panel pay-done-card">
+          <header class="pay-done-head">
+            <span class="pay-done-icon" data-icon="check" aria-hidden="true"></span>
+            <div>
+              <p class="pdv-eyebrow">Venda registrada</p>
+              <h1 id="done-title" tabindex="-1">Venda concluída</h1>
+              <output id="done-total"></output>
+            </div>
+          </header>
+
+          <dl id="done-data" class="pay-data"></dl>
+
+          <section class="pay-receipt-box" aria-labelledby="receipt-title">
+            <div class="pay-receipt-head">
+              <div>
+                <h2 id="receipt-title">Comprovante de venda</h2>
+                <p class="meta">Comprovante interno. Consulte, imprima ou baixe o PDF.</p>
+              </div>
+            </div>
+            <div id="receipt-loading" class="inline-loading" role="status" hidden>
+              <span class="spinner small" aria-hidden="true"></span>
+              <span>Gerando comprovante...</span>
+            </div>
+            <p id="receipt-message" class="message" role="alert" hidden></p>
+            <button type="button" id="receipt-retry" class="ghost small" hidden data-icon="refresh">Tentar gerar de novo</button>
+            <div class="pay-receipt-actions">
+              <a id="view-receipt" class="btn primary-btn" href="#" data-icon="receipt">Ver comprovante</a>
+              <button type="button" id="print-receipt" class="ghost" data-icon="printer" disabled>Imprimir</button>
+              <button type="button" id="pdf-receipt" class="ghost" data-icon="download" disabled>Baixar PDF</button>
+              <div class="pay-format-field">
+                <label for="receipt-format" class="sr-only">Formato do comprovante</label>
+                <select id="receipt-format">
+                  <option value="thermal">Térmico (80 mm)</option>
+                  <option value="a4">Folha A4</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <button id="details-toggle" class="ghost small" type="button" aria-expanded="false" aria-controls="details">Ver detalhes da venda</button>
+          <ul id="details" class="pay-list" hidden></ul>
+
+          <div class="pay-actions">
+            <button type="button" class="ghost" id="to-pdv" data-icon="back">Voltar ao PDV</button>
+            <a class="btn ghost" href="/comprovantes.html" data-icon="history">Histórico de comprovantes</a>
+            <button type="button" id="new-sale" class="pdv-primary" data-icon="cart">Nova venda</button>
+          </div>
         </div>
       </section>
     </div>
   </main>
+
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
+  <script src="/recibo.js"></script>
   <script src="/pagamento.js"></script>
 </body>
 </html>

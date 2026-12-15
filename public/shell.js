@@ -1,7 +1,9 @@
 'use strict';
 
-// Estrutura comum das telas privadas: cabeçalho, menu lateral, navegação e
-// janelas. Carregado antes do script de cada página.
+// Estrutura comum das telas privadas: cabeçalho, menu lateral, navegacao e
+// janelas. Carregado antes do script de cada pagina.
+// No modulo de caixa (body.shell-pdv) a barra lateral nao e criada: as telas
+// usam uma barra compacta propria com VOLTAR, INICIO, TROCAR SUPERMERCADO e SAIR.
 
 const Shell = (() => {
   const HOME = '/app.html';
@@ -13,13 +15,19 @@ const Shell = (() => {
   const HISTORY = '/historico.html';
   const PDV = '/pdv.html';
   const PAY = '/pagamento.html';
+  const RECEIPTS = '/comprovantes.html';
+  const RECEIPT = '/comprovante.html';
   const KEY = 'sms.nav';
+  const MINIMAL = document.body.classList.contains('shell-pdv');
 
   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
     [PRODUCTS]: 'Produtos', [IMPORT]: 'Importar planilha', [STOCK]: 'Estoque', [HISTORY]: 'Histórico de estoque',
-    [PDV]: 'PDV - Frente de caixa', [PAY]: 'Recebimento' };
-  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME, [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV };
+    [PDV]: 'PDV - Frente de caixa', [PAY]: 'Recebimento',
+    [RECEIPTS]: 'Comprovantes de venda', [RECEIPT]: 'Comprovante de venda' };
+  const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME,
+    [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV, [RECEIPTS]: HOME, [RECEIPT]: RECEIPTS };
   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+  const NAV_IDS = ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock', 'nav-receipts'];
 
   const path = location.pathname;
   let leaving = false;
@@ -79,81 +87,137 @@ const Shell = (() => {
     } catch (err) { /* sem armazenamento */ }
   }
 
-  // ---------- Marcação ----------
+  // ---------- Ícones (traço único, 24x24, mesma espessura) ----------
 
   const ICONS = {
-    menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
-    home: '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',
-    store: '<path d="M4 10v10h16V10M3 4h18l1 6H2zM9 20v-6h6v6"/>',
-    users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
-    exit: '<path d="M10 4H4v16h6M15 8l5 4-5 4M20 12H9"/>',
-    box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>'
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    back: '<path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>',
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+    store: '<path d="M3.5 9 5 4h14l1.5 5"/><path d="M4.5 9v11h15V9"/><path d="M9 20v-6h6v6"/><path d="M8 4l-1 5M12 4v5M16 4l1 5"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2.1.8 3.5 2.5 3.5 5.2"/>',
+    exit: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+    box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
+    cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2.5 3.5h2.6l2.6 12.2a1.8 1.8 0 0 0 1.8 1.4h8.9a1.8 1.8 0 0 0 1.8-1.4L21.5 7H6"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-4.2-4.2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
+    trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/>',
+    receipt: '<path d="M5 3h14v18l-2.3-1.6L14.4 21 12 19.4 9.6 21l-2.3-1.6L5 21z"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
+    printer: '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
+    download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>',
+    upload: '<path d="M12 16V4"/><path d="M7 8l5-5 5 5"/><path d="M4 20h16"/>',
+    eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
+    maximize: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    minimize: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+    history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 4v4h4"/><path d="M12 7.5V12l3 2"/>',
+    check: '<path d="M4 12.5l5 5L20 6.5"/>',
+    alert: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.2"/>',
+    barcode: '<path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14"/>',
+    wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><path d="M16 13.5h2"/>',
+    card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/>',
+    banknote: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.7"/><path d="M6 9.5v.2M18 14.5v.2"/>',
+    qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M20 14v.2M14 20v.2M20 17v4h-3"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+    functions: '<path d="M17 4h-4a3 3 0 0 0-3 3v13a2 2 0 0 1-2 2H6"/><path d="M8 11h8"/>',
+    file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>'
   };
-  const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   const current = (page) => (page === path ? ' aria-current="page"' : '');
   const soon = (label) =>
     `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
 
-  document.body.insertAdjacentHTML('afterbegin', `
-    <header class="topbar">
-      <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
-      <button id="back" class="ghost" type="button" hidden>← VOLTAR</button>
-      <div class="crumb">
-        <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
-        <strong id="crumb-name">Nenhum supermercado selecionado</strong>
-      </div>
-      <nav class="actions" aria-label="Ações da sessão">
-        <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
-        <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
-        <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
-      </nav>
-    </header>
-    <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
-      <div class="store">
-        <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
-        <div class="store-text">
-          <strong id="store-name">Supermercado Simulator</strong>
-          <span id="store-slug"></span>
+  if (MINIMAL) {
+    document.body.insertAdjacentHTML('afterbegin', `
+      <header class="pdv-bar" id="pdv-bar">
+        <div class="pdv-brand">
+          <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
+          <div class="store-text">
+            <strong id="store-name">Supermercado Simulator</strong>
+            <span id="store-slug"></span>
+          </div>
         </div>
-      </div>
-      <nav class="nav" aria-label="Módulos">
-        <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
-        <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
-        <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
-        <p class="side-title">Operação</p>
-        <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('box')}PDV - Frente de caixa</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
-        <p class="side-title">Gestão</p>
-        ${soon('Financeiro')}${soon('Relatórios')}
-      </nav>
-      <div class="who"><span id="who">Carregando...</span></div>
-    </aside>
-    <div class="scrim" id="scrim" hidden></div>
-  `);
+        <span class="pdv-tag" id="crumb-label">${PAGES[path] || 'PDV'}</span>
+        <div class="pdv-bar-tools" id="pdv-bar-tools"></div>
+        <nav class="pdv-nav" aria-label="Ações da sessão">
+          <button id="back" class="btn ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
+          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
+          <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
+          <button id="logout" class="btn ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
+        </nav>
+      </header>
+    `);
+  } else {
+    document.body.insertAdjacentHTML('afterbegin', `
+      <header class="topbar">
+        <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
+        <button id="back" class="ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
+        <div class="crumb">
+          <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
+          <strong id="crumb-name">Nenhum supermercado selecionado</strong>
+        </div>
+        <nav class="actions" aria-label="Ações da sessão">
+          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
+          <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
+          <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
+        </nav>
+      </header>
+      <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
+        <div class="store">
+          <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
+          <div class="store-text">
+            <strong id="store-name">Supermercado Simulator</strong>
+            <span id="store-slug"></span>
+          </div>
+        </div>
+        <nav class="nav" aria-label="Módulos">
+          <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
+          <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+          <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
+          <p class="side-title">Operação</p>
+          <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('cart')}PDV - Frente de caixa</a><a href="${RECEIPTS}" id="nav-receipts"${current(RECEIPTS) || current(RECEIPT)}>${icon('receipt')}Comprovantes</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
+          <p class="side-title">Gestão</p>
+          ${soon('Financeiro')}${soon('Relatórios')}
+        </nav>
+        <div class="who"><span id="who">Carregando...</span></div>
+      </aside>
+      <div class="scrim" id="scrim" hidden></div>
+    `);
+  }
 
   const $ = (id) => document.getElementById(id);
 
+  // Preenche botões marcados com data-icon="nome" (HTML das páginas).
+  for (const el of document.querySelectorAll('[data-icon]')) {
+    if (!el.querySelector('svg')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
+  }
+
   function updateBack() {
-    $('back').hidden = !backTarget();
+    const back = $('back');
+    if (back) back.hidden = !backTarget();
   }
 
   // ---------- Menu (tablet e celular) ----------
 
   function menu(open) {
     document.body.classList.toggle('menu-open', open);
-    $('scrim').hidden = !open;
-    $('menu-toggle').setAttribute('aria-expanded', String(open));
+    if ($('scrim')) $('scrim').hidden = !open;
+    if ($('menu-toggle')) $('menu-toggle').setAttribute('aria-expanded', String(open));
   }
 
-  $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
-  $('scrim').addEventListener('click', () => menu(false));
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') menu(false);
-  });
+  if (!MINIMAL) {
+    $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
+    $('scrim').addEventListener('click', () => menu(false));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') menu(false);
+    });
+  }
 
   // ---------- Ações ----------
 
   function notify(text) {
     const box = $('message');
+    if (!box) return;
     box.textContent = text;
     box.classList.remove('ok');
     box.hidden = false;
@@ -170,8 +234,10 @@ const Shell = (() => {
     location.assign(target);
   });
 
-  for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) {
-    $(id).addEventListener('click', (event) => {
+  for (const id of NAV_IDS) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener('click', (event) => {
       if (hasStore !== false) return;
       event.preventDefault();
       menu(false);
@@ -203,6 +269,7 @@ const Shell = (() => {
   }
 
   function fillLogo(box, sm) {
+    if (!box) return;
     box.textContent = initials(sm.name);
     if (!sm.logoUrl) return;
     const img = document.createElement('img');
@@ -215,16 +282,19 @@ const Shell = (() => {
   function setSupermarket(sm) {
     currentRequest += 1;
     hasStore = Boolean(sm);
-    for (const id of ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock']) $(id).classList.toggle('off', !sm);
-    $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
-    $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
-    $('store-slug').textContent = sm ? `@${sm.slug}` : '';
+    for (const id of NAV_IDS) {
+      const el = $(id);
+      if (el) el.classList.toggle('off', !sm);
+    }
+    if ($('crumb-name')) $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
+    if ($('store-name')) $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
+    if ($('store-slug')) $('store-slug').textContent = sm ? `@${sm.slug}` : '';
     if (sm) {
       fillLogo($('logo'), sm);
       document.body.style.setProperty('--p', sm.primaryColor);
       document.body.style.setProperty('--s', sm.secondaryColor);
     } else {
-      $('logo').textContent = 'SS';
+      if ($('logo')) $('logo').textContent = 'SS';
       document.body.style.removeProperty('--p');
       document.body.style.removeProperty('--s');
     }
@@ -244,8 +314,8 @@ const Shell = (() => {
   }
 
   function setUser(user) {
-    $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
-    $('nav-users').hidden = user.role !== 'global_admin';
+    if ($('who')) $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+    if ($('nav-users')) $('nav-users').hidden = user.role !== 'global_admin';
   }
 
   // ---------- Janelas (dialogs) ----------
@@ -275,7 +345,7 @@ const Shell = (() => {
       const back = document.createElement('button');
       back.type = 'button';
       back.className = 'ghost small dialog-back';
-      back.textContent = '← VOLTAR';
+      back.innerHTML = `${icon('back')}<span>VOLTAR</span>`;
       back.addEventListener('click', () => dialog.close());
       dialog.prepend(back);
 
@@ -310,5 +380,5 @@ const Shell = (() => {
   updateBack();
   setupDialogs();
 
-  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean };
+  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon };
 })();

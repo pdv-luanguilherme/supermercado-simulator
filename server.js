@@ -20,6 +20,7 @@ const ROUTES = {
   '/api/auth/me': './api/auth/me.js',
   '/api/users': './api/users.js',
   '/api/products': './api/products.js',
+  '/api/receipts': './api/receipts.js',
   '/api/stock': './api/stock.js',
   '/api/supermarkets': './api/supermarkets/index.js',
   '/api/supermarkets/save': './api/supermarkets/save.js',
