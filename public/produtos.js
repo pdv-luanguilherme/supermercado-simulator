@@ -28,8 +28,14 @@ function options(select, values, first) {
 async function load() {
   const current = ++request;
   const params = new URLSearchParams({ supermarketId: store.id, q: $('q').value, category: $('category').value, status: $('status').value, page });
-  const data = await api(`/api/products?${params}`);
-  if (current !== request) return;
+  setTableBusy($('table-wrap'), true);
+  let data;
+  try {
+    data = await api(`/api/products?${params}`);
+  } finally {
+    if (current === request) setTableBusy($('table-wrap'), false);
+  }
+  if (current !== request) return null;
 
   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
   if (page > last) { page = last; return load(); }
@@ -65,7 +71,39 @@ async function load() {
   $('count').textContent = `${data.total} produto(s) - página ${page} de ${last}`;
   $('prev').disabled = page <= 1;
   $('next').disabled = page >= last;
+  return data;
 }
+
+// Leitura por leitor fisico ou camera: busca o codigo e mostra o resultado.
+let lastRead = { code: '', at: 0 };
+async function scan(raw) {
+  const code = String(raw || '').trim();
+  if (!code) return;
+  const now = Date.now();
+  if (lastRead.code === code && now - lastRead.at < 1500) return;
+  lastRead = { code, at: now };
+  $('q').value = code;
+  $('category').value = '';
+  $('status').value = '';
+  page = 1;
+  try {
+    const data = await load();
+    if (!data) return;
+    if (data.total) {
+      if (window.Bipe) Bipe.play('ok');
+      showMessage(data.total === 1 ? `Produto encontrado: ${data.products[0].name}.` : `${data.total} produtos encontrados para o código lido.`, true);
+    } else {
+      if (window.Bipe) Bipe.play('erro');
+      showMessage(`Nenhum produto com o código "${code}".`);
+    }
+  } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
+    showMessage(err.message);
+  }
+}
+
+$('reader').addEventListener('click', () => Leitor.openCamera());
+Leitor.configure({ onCode: (code) => { if (!$('dialog').open) scan(code); } });
 
 function reload() {
   load().catch((err) => showMessage(err.message));
@@ -92,6 +130,7 @@ function fill() {
 async function open(id, editing) {
   showMessage('');
   showMessage('', false, $('form-message'));
+  $('f-more').open = false;
   try {
     product = id ? (await api(`/api/products?supermarketId=${store.id}&id=${id}`)).product : null;
   } catch (err) {
@@ -107,25 +146,28 @@ $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (saving || $('save').hidden) return;
   saving = true;
-  $('save').disabled = true;
+  busyButton($('save'), true, 'Salvando...');
   const values = Object.fromEntries(FIELDS.map((name) => [name, $(`f-${name}`).value]));
   try {
     await api('/api/products', { action: product ? 'update' : 'create', supermarketId: store.id,
       id: product?.id, updatedAt: product?.updated_at, product: values });
     $('dialog').close();
+    if (window.Bipe) Bipe.play('add');
     showMessage(product ? 'Produto atualizado.' : 'Produto cadastrado.', true);
     reload();
   } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
     showMessage(err.message, false, $('form-message'));
   }
   saving = false;
-  $('save').disabled = false;
+  busyButton($('save'), false);
 });
 
 $('toggle').addEventListener('click', async () => {
   const active = !product.active;
   const unsaved = $('save').hidden ? '' : ' Alterações não salvas no formulário serão perdidas.';
   if (!window.confirm(`${active ? 'Reativar' : 'Inativar'} "${product.name}"?${unsaved}`)) return;
+  busyButton($('toggle'), true, 'Aguarde...');
   try {
     await api('/api/products', { action: 'set_status', supermarketId: store.id, id: product.id, active });
     $('dialog').close();
@@ -134,6 +176,7 @@ $('toggle').addEventListener('click', async () => {
   } catch (err) {
     showMessage(err.message, false, $('form-message'));
   }
+  busyButton($('toggle'), false);
 });
 
 $('edit').addEventListener('click', () => setMode(true));

@@ -57,18 +57,21 @@ async function makePreview() {
   $('preview').hidden = false;
 }
 
-async function run(task) {
+async function run(task, button, label) {
   if (busy) return;
   busy = true;
   for (const id of ['file', 'confirm', 'discard']) $(id).disabled = true;
+  if (button) busyButton(button, true, label);
   try {
     await task();
   } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
     showMessage(err.message);
   }
   busy = false;
   $('file').disabled = false;
   $('discard').disabled = false;
+  if (button) busyButton(button, false);
   $('confirm').disabled = !preview || !(preview.summary.new + preview.summary.update);
 }
 
@@ -80,14 +83,19 @@ $('file').addEventListener('change', () => run(async () => {
   $('preview').hidden = true;
   preview = null;
   if (file.size > 3 * 1024 * 1024) throw new Error('O arquivo passa de 3 MB.');
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
-    reader.readAsDataURL(file);
-  });
-  upload = { filename: file.name, file: dataUrl.split(',')[1] };
-  await makePreview();
+  $('file-loading').hidden = false;
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
+      reader.readAsDataURL(file);
+    });
+    upload = { filename: file.name, file: dataUrl.split(',')[1] };
+    await makePreview();
+  } finally {
+    $('file-loading').hidden = true;
+  }
 }));
 
 $('confirm').addEventListener('click', () => run(async () => {
@@ -107,8 +115,9 @@ $('confirm').addEventListener('click', () => run(async () => {
     ...rows.filter((r) => r.kind === 'error').map((r) => [r.line, r.barcode, r.name, r.errors.join(' | ')])]);
   clearPreview();
   $('report').hidden = false;
+  if (window.Bipe) Bipe.play('add');
   showMessage('Importação concluída.', true);
-}));
+}), $('confirm'), 'Importando...');
 
 $('discard').addEventListener('click', clearPreview);
 $('template').href = csvUrl([['Código de barras', 'Nome do produto', 'Preço de venda', 'Código interno', 'Categoria', 'Marca', 'Preço de custo', 'Quantidade inicial', 'Estoque mínimo', 'Unidade', 'Validade']]);

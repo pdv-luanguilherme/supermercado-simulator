@@ -114,6 +114,10 @@ const Shell = (() => {
     check: '<path d="M4 12.5l5 5L20 6.5"/>',
     alert: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.2"/>',
     barcode: '<path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14"/>',
+    camera: '<path d="M4 7h3l2-2.5h6L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.2"/>',
+    edit: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M14 6l4 4"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.2M10 10h.2M14 10h.2M18 10h.2M7 14h10"/>',
     wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><path d="M16 13.5h2"/>',
     card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/>',
     banknote: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.7"/><path d="M6 9.5v.2M18 14.5v.2"/>',
@@ -126,6 +130,50 @@ const Shell = (() => {
   const current = (page) => (page === path ? ' aria-current="page"' : '');
   const soon = (label) =>
     `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
+
+  // Barra de progresso exibida ao trocar de tela.
+  document.body.insertAdjacentHTML('afterbegin', '<div class="route-progress" id="route-progress" aria-hidden="true"></div>');
+  const progress = () => $('route-progress');
+  function startRoute() {
+    if (progress()) progress().classList.add('is-active');
+  }
+  function stopRoute() {
+    if (progress()) progress().classList.remove('is-active');
+  }
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (link.hasAttribute('download') || link.target === '_blank') return;
+    const href = link.getAttribute('href') || '';
+    if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) return;
+    let url;
+    try { url = new URL(link.href, location.href); } catch (err) { return; }
+    if (url.origin !== location.origin) return;
+    if (url.pathname === location.pathname && url.search === location.search) return;
+    if (link.classList.contains('off') || link.getAttribute('aria-disabled') === 'true') return;
+    startRoute();
+    setTimeout(stopRoute, 6000);
+  }, true);
+  window.addEventListener('pageshow', stopRoute);
+
+  // Coloca um botao em estado de carregamento sem perder o rotulo original.
+  function busy(button, on, label) {
+    if (!button) return;
+    if (on) {
+      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.innerHTML = `<span class="spinner small" aria-hidden="true"></span><span>${label || 'Aguarde...'}</span>`;
+    } else {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (button.dataset.originalHtml) {
+        button.innerHTML = button.dataset.originalHtml;
+        delete button.dataset.originalHtml;
+      }
+    }
+  }
+
 
   if (MINIMAL) {
     document.body.insertAdjacentHTML('afterbegin', `
@@ -380,5 +428,5 @@ const Shell = (() => {
   updateBack();
   setupDialogs();
 
-  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon };
+  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon, busy, startRoute, stopRoute };
 })();

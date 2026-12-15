@@ -252,3 +252,142 @@ input[type=file]{padding:8px}
 .pay-data{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 14px}
 .pay-data dt{color:var(--cinza)}
 .pay-data dd{margin:0;text-align:right;overflow-wrap:anywhere}
+
+/* ============================================================
+   Etapa 7B - Identidade global do sistema (referencia: PDV)
+   Carregamento, esqueletos, secoes recolhiveis, leitor e ajustes
+   de consistencia para todas as telas do Supermercado Simulator.
+   ============================================================ */
+:root{--sombra:0 1px 2px rgba(12,40,29,.06),0 10px 28px rgba(12,40,29,.07);--r:8px}
+
+/* Entrada suave das telas */
+body.shell,body.shell-pdv{animation:page-in .16s ease-out}
+@keyframes page-in{from{opacity:.65}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){body.shell,body.shell-pdv{animation:none}}
+
+/* Barra de progresso ao trocar de tela */
+.route-progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:60;overflow:hidden;background:transparent;pointer-events:none;opacity:0;transition:opacity .12s}
+.route-progress.is-active{opacity:1}
+.route-progress::after{content:"";position:absolute;top:0;left:-40%;width:40%;height:100%;background:linear-gradient(90deg,var(--verde),#e3a21a);animation:route-slide .9s ease-in-out infinite}
+@keyframes route-slide{to{left:100%}}
+@media (prefers-reduced-motion:reduce){.route-progress::after{animation-duration:2.4s}}
+
+/* Eyebrow (rotulo pequeno acima do titulo), igual ao PDV */
+.eyebrow,.pdv-eyebrow{margin:0 0 2px;font-size:.68rem;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--cinza)}
+
+/* Cartoes, paineis e tabelas com a mesma sombra e raio do PDV */
+.panel,.sm-card,.stat,.module,.table-wrap,.details-block,.pdv-panel{border-radius:12px}
+.panel,.sm-card,.stat,.module,.table-wrap,.details-block{box-shadow:var(--sombra)}
+.page-head{margin-bottom:18px;padding-bottom:10px}
+.page-head h1{margin-bottom:2px}
+.page-head .meta{margin-bottom:0}
+.section-title{font-size:1.05rem;letter-spacing:.01em;margin-bottom:12px}
+
+/* Botoes com estado de carregamento */
+button[aria-busy="true"],.btn[aria-busy="true"]{display:inline-flex;align-items:center;justify-content:center;gap:7px;opacity:.8;cursor:progress}
+button .spinner.small,.btn .spinner.small{width:14px;height:14px;border-width:2px}
+
+/* Carregamento global (mesmo cartao do PDV) */
+.loader-card{width:min(430px,100%);margin:clamp(24px,8vh,72px) auto;padding:28px 24px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--branco);border:1px solid var(--linha);border-radius:14px;box-shadow:var(--sombra)}
+.loader-card strong{font:700 1.05rem var(--titulo);color:var(--tinta)}
+.loader-card .meta{margin:0}
+.spinner{display:inline-block;width:26px;height:26px;flex:none;border-radius:50%;border:3px solid rgba(18,128,90,.18);border-top-color:var(--verde);animation:spin-global .75s linear infinite}
+.spinner.small{width:15px;height:15px;border-width:2px}
+@keyframes spin-global{to{transform:rotate(360deg)}}
+.skeleton{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,#e1eae4 25%,#f2f7f4 37%,#e1eae4 63%);background-size:400% 100%;animation:shimmer-global 1.3s ease infinite}
+@keyframes shimmer-global{0%{background-position:100% 0}100%{background-position:0 0}}
+.skeleton.sk-title{width:70%;height:13px}
+.skeleton.sk-sub{width:45%;height:11px}
+.skeleton-tr td{padding:13px 12px}
+.skeleton-tr .sk-title{width:80%}
+.skeleton-tr .sk-sub{width:55%}
+.table-wrap.is-loading{opacity:.45;pointer-events:none}
+.table-wrap[aria-busy="true"]{cursor:progress}
+.inline-loading{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;color:var(--cinza)}
+.loading-note{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:.85rem;color:var(--cinza)}
+@media (prefers-reduced-motion:reduce){.spinner{animation-duration:2s}.skeleton{animation:none}}
+
+/* Secoes recolhiveis */
+.details-block{background:var(--branco);border:1px solid var(--linha);padding:0 16px;margin:0 0 16px}
+.details-block>summary{cursor:pointer;padding:13px 0;font-weight:600;font-size:.9rem;color:var(--tinta);list-style-position:inside}
+.details-block>summary:hover{color:var(--verde-2)}
+.details-block[open]>summary{border-bottom:1px solid var(--linha);margin-bottom:14px}
+.details-block[open]{padding-bottom:14px}
+.details-block .row:last-child{margin-bottom:0}
+details.details-inline{border:1px dashed var(--linha);border-radius:10px;padding:10px 14px;margin:0 0 14px;background:var(--branco)}
+details.details-inline>summary{cursor:pointer;font-weight:600;font-size:.87rem;color:var(--tinta)}
+details.details-inline[open]>summary{margin-bottom:10px}
+
+/* Dialogos: rolagem interna e conforto em telas pequenas */
+.dialog{max-height:92dvh;overflow:auto;box-shadow:0 18px 50px rgba(6,18,13,.25)}
+.dialog h2{font-size:1.2rem}
+.dialog .subtitle{margin-bottom:14px}
+.dialog-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.row{margin-bottom:0}
+
+/* Selos e notas consistentes */
+.badge{white-space:nowrap}
+.note{border:1px solid #cfe3d6}
+.meta strong{color:var(--tinta)}
+
+/* Leitor de codigo de barras (dialogo) */
+.leitor-dialog{width:min(520px,calc(100vw - 24px))}
+.leitor-head{margin-bottom:12px}
+.leitor-camera-field{margin-bottom:12px}
+.leitor-camera-field select{margin-bottom:0}
+.leitor-stage{position:relative;width:100%;aspect-ratio:4/3;margin:0 0 12px;overflow:hidden;border-radius:12px;background:#0b1a13;border:1px solid var(--linha)}
+.leitor-stage video{width:100%;height:100%;object-fit:cover;display:block}
+.leitor-frame{position:absolute;left:10%;right:10%;top:28%;bottom:28%;border:2px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 9999px rgba(6,18,13,.35);pointer-events:none}
+.leitor-status{margin:0 0 10px;min-height:1.2em}
+.leitor-status.ok{color:var(--verde-2);font-weight:600}
+.leitor-status.erro{color:var(--perigo);font-weight:600}
+
+/* Barra de ferramentas e busca em telas do ERP */
+.toolbar{align-items:flex-end}
+.toolbar .filter{min-height:44px}
+.head-actions .btn,.head-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.head-actions .icon{width:16px;height:16px}
+
+/* Icones dos modulos do painel */
+.module-icon{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;background:var(--folha);color:var(--verde-2);margin-bottom:6px}
+.module-icon .icon{width:19px;height:19px}
+.module.soon .module-icon{background:var(--papel);color:var(--cinza)}
+.login-eyebrow{display:block;margin-bottom:10px;font:700 .72rem 'Public Sans',system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#a9cbbb}
+.login-brand .brand{display:flex;flex-direction:column}
+
+/* Ajustes de responsividade (computador, tablet e celular) */
+@media (max-width:900px){
+  .page{padding:20px clamp(12px,3vw,28px)}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
+  .grid{gap:12px}
+}
+@media (max-width:640px){
+  .page{padding:16px 12px 28px}
+  .topbar{gap:8px;padding:10px 12px}
+  .page-head{flex-direction:column;align-items:flex-start}
+  .page-head .head-actions{width:100%}
+  .page-head .head-actions>.btn,.page-head .head-actions>button{flex:1 1 auto}
+  .stats{grid-template-columns:minmax(0,1fr)}
+  .modules{grid-template-columns:minmax(0,1fr)}
+  .toolbar{flex-direction:column;align-items:stretch}
+  .toolbar .search,.toolbar .filter{max-width:none;flex-basis:auto;width:100%}
+  .row{flex-direction:column;gap:0}
+  .row>.field{flex-basis:auto}
+  .dialog{width:calc(100vw - 16px);padding:18px 16px;border-radius:10px}
+  .dialog-actions{flex-wrap:wrap}
+  .dialog-actions button{flex:1 1 120px}
+  .table-wrap{border-radius:10px}
+  .pager{flex-wrap:wrap;gap:8px}
+  .loader-card{margin:24px auto;padding:24px 18px}
+  .pdv-panel-head .pdv-head-tools{width:100%}
+  .pdv-head-tools button{flex:1 1 auto}
+}
+
+/* Login: mesma identidade do sistema */
+body.login .login-brand{background:linear-gradient(160deg,var(--mata),#0a2c21);border-right:1px solid rgba(255,255,255,.06)}
+body.login .login-brand .brand{line-height:1.12}
+body.login .card{background:var(--branco);border:1px solid var(--linha);border-radius:14px;box-shadow:var(--sombra)}
+body.login .card .meta,body.login .card .subtitle{margin-bottom:16px}
+body.login .card button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px}
+body.login button[aria-busy="true"]{opacity:.85}
+

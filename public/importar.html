@@ -13,35 +13,53 @@
 </head>
 <body class="shell">
   <main class="page">
-    <p id="loading" class="meta" role="status">Carregando...</p>
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando importação...</strong>
+      <span class="meta">Conferindo sessão e supermercado.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
     <div id="content" hidden>
       <div class="page-head">
-        <div><h1>Importar planilha</h1><p class="meta">Arquivo .xlsx (primeira aba) ou .csv, com até 5.000 produtos e 3 MB.</p></div>
-        <div class="head-actions"><a class="btn" id="template" download="modelo-produtos.csv">Baixar modelo CSV</a></div>
+        <div>
+          <p class="eyebrow">Produtos</p>
+          <h1>Importar planilha</h1>
+          <p class="meta">Arquivo .xlsx (primeira aba) ou .csv, com até 5.000 produtos e 3 MB.</p>
+        </div>
+        <div class="head-actions"><a class="btn" id="template" download="modelo-produtos.csv" data-icon="download">Baixar modelo CSV</a></div>
       </div>
-      <p class="meta">Obrigatórias: Código de barras, Nome do produto e Preço de venda. No Excel, formate os códigos como Texto para não perder zeros à esquerda.</p>
+      <details class="details-inline">
+        <summary>Orientações para a planilha</summary>
+        <p class="meta" style="margin:0">Obrigatórias: Código de barras, Nome do produto e Preço de venda. No Excel, formate os códigos como Texto para não perder zeros à esquerda.</p>
+      </details>
       <label for="file">Arquivo</label>
       <input id="file" type="file" accept=".xlsx,.csv">
+      <p id="file-loading" class="loading-note" role="status" hidden>
+        <span class="spinner small" aria-hidden="true"></span>
+        <span>Lendo o arquivo e gerando a prévia...</span>
+      </p>
       <section id="preview" hidden>
         <h2>Prévia: nada foi gravado ainda</h2>
         <p class="meta" id="ignored"></p>
         <div class="head-actions" id="tabs"></div>
-        <div class="table-wrap"><table class="users-table"><thead><tr><th>Linha</th><th>Código de barras</th><th>Nome</th><th>Detalhes</th></tr></thead><tbody id="rows"></tbody></table></div>
-        <div class="dialog-actions"><button id="discard" class="ghost" type="button">Descartar</button><button id="confirm" type="button">Confirmar importação</button></div>
+        <div class="table-wrap" id="preview-wrap"><table class="users-table"><thead><tr><th>Linha</th><th>Código de barras</th><th>Nome</th><th>Detalhes</th></tr></thead><tbody id="rows"></tbody></table></div>
+        <div class="dialog-actions"><button id="discard" class="ghost" type="button" data-icon="trash">Descartar</button><button id="confirm" type="button" data-icon="check">Confirmar importação</button></div>
       </section>
       <section id="report" class="panel" hidden>
         <h2>Relatório da importação</h2>
         <p id="report-text"></p>
-        <a class="btn" id="errors" download="rejeitados.csv">Baixar linhas rejeitadas</a>
-        <a class="btn" href="/produtos.html">Ver produtos</a>
+        <div class="head-actions">
+          <a class="btn" id="errors" download="rejeitados.csv" data-icon="download">Baixar linhas rejeitadas</a>
+          <a class="btn ghost" href="/produtos.html" data-icon="box">Ver produtos</a>
+        </div>
       </section>
     </div>
   </main>
 
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
+  <script src="/bipe.js"></script>
   <script src="/importar.js"></script>
 </body>
 </html>

@@ -34,7 +34,29 @@ async function api(url, body) {
   return data;
 }
 
+// Marca uma tabela como ocupada durante uma consulta demorada.
+function setTableBusy(wrap, on) {
+  if (!wrap) return;
+  wrap.classList.toggle('is-loading', Boolean(on));
+  if (on) wrap.setAttribute('aria-busy', 'true');
+  else wrap.removeAttribute('aria-busy');
+}
+
+// Linhas de esqueleto para a primeira carga de uma tabela.
+function skeletonRows(tbody, columns, rows = 5) {
+  if (!tbody) return;
+  const cells = Array.from({ length: columns }, (_, index) =>
+    `<td><span class="skeleton ${index === 0 ? 'sk-title' : 'sk-sub'}"></span></td>`).join('');
+  tbody.innerHTML = Array.from({ length: rows }, () => `<tr class="skeleton-tr">${cells}</tr>`).join('');
+}
+
+// Estado de carregamento de um botao (usa o helper do shell).
+function busyButton(button, on, label) {
+  Shell.busy(button, on, label);
+}
+
 // Confere a sessao e a partida, depois mostra a tela.
+// O cartao de carregamento cobre a espera e o conteudo so aparece pronto.
 async function openStorePage(load) {
   $('loading').hidden = false;
   $('retry').hidden = true;

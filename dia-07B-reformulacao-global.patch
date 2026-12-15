@@ -1,0 +1,2119 @@
+index 982fa9e..71f33f2 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check lib/receipts.js && node --check api/receipts.js && node --check public/pagamento.js && node --check public/recibo.js && node --check public/comprovante.js && node --check public/comprovantes.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/action-router.js && node --check lib/auth-routes.js && node --check lib/supermarket-routes.js && node --check lib/supermarkets.js && node --check \"api/auth/[action].js\" && node --check api/supermarkets/index.js && node --check \"api/supermarkets/[action].js\" && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check lib/receipts.js && node --check api/receipts.js && node --check public/pagamento.js && node --check public/recibo.js && node --check public/comprovante.js && node --check public/comprovantes.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/action-router.js && node --check lib/auth-routes.js && node --check lib/supermarket-routes.js && node --check lib/supermarkets.js && node --check \"api/auth/[action].js\" && node --check api/supermarkets/index.js && node --check \"api/supermarkets/[action].js\" && node --check public/shell.js && node --check public/common.js && node --check public/bipe.js && node --check public/leitor.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/public/app.html b/public/app.html
+index fb989d2..35e2382 100644
+--- a/public/app.html
++++ b/public/app.html
+@@ -13,14 +13,21 @@
+ </head>
+ <body class="shell">
+   <main class="page">
+-      <p id="loading" class="meta" role="status">Verificando sessão...</p>
++      <div id="loading" class="loader-card" role="status" aria-live="polite">
++        <span class="spinner" aria-hidden="true"></span>
++        <strong>Carregando painel...</strong>
++        <span class="meta">Conferindo sessão e supermercado atual.</span>
++      </div>
+       <p id="message" class="message" role="alert" hidden></p>
+       <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+ 
+       <div id="content" hidden>
+         <div class="page-head">
+-          <h1>Painel</h1>
+-          <p class="meta">Visão geral da partida.</p>
++          <div>
++            <p class="eyebrow">Visão geral</p>
++            <h1>Painel</h1>
++            <p class="meta">Visão geral da partida.</p>
++          </div>
+         </div>
+ 
+         <section class="panel partida" id="panel">
+@@ -55,13 +62,41 @@
+ 
+         <h2 class="section-title">Módulos</h2>
+         <section class="modules" aria-label="Módulos do supermercado">
+-          <a class="module" href="/pdv.html"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Abrir</span></a>
+-          <a class="module" href="/produtos.html"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span></a>
+-          <a class="module" href="/estoque.html"><h3>Estoque</h3><p>Saldos e situação dos produtos.</p><span class="tag">Abrir</span></a>
+-          <article class="module soon"><h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span></article>
+-          <article class="module soon"><h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span></article>
+-          <article class="module soon"><h3>Relatórios</h3><p>Vendas e desempenho da partida.</p><span class="tag">Em breve</span></article>
++          <a class="module" href="/pdv.html">
++            <span class="module-icon" data-icon="cart" aria-hidden="true"></span>
++            <h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Abrir</span>
++          </a>
++          <a class="module" href="/produtos.html">
++            <span class="module-icon" data-icon="box" aria-hidden="true"></span>
++            <h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span>
++          </a>
++          <a class="module" href="/estoque.html">
++            <span class="module-icon" data-icon="refresh" aria-hidden="true"></span>
++            <h3>Estoque</h3><p>Saldos, movimentações e situação dos produtos.</p><span class="tag">Abrir</span>
++          </a>
++          <a class="module" href="/comprovantes.html">
++            <span class="module-icon" data-icon="receipt" aria-hidden="true"></span>
++            <h3>Comprovantes</h3><p>Histórico de vendas, impressão e PDF.</p><span class="tag">Abrir</span>
++          </a>
+         </section>
++
++        <details class="details-block" style="margin-top:16px">
++          <summary>Módulos em breve</summary>
++          <section class="modules" aria-label="Módulos em breve">
++            <article class="module soon">
++              <span class="module-icon" data-icon="store" aria-hidden="true"></span>
++              <h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span>
++            </article>
++            <article class="module soon">
++              <span class="module-icon" data-icon="wallet" aria-hidden="true"></span>
++              <h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span>
++            </article>
++            <article class="module soon">
++              <span class="module-icon" data-icon="history" aria-hidden="true"></span>
++              <h3>Relatórios</h3><p>Vendas e desempenho da partida.</p><span class="tag">Em breve</span>
++            </article>
++          </section>
++        </details>
+       </div>
+     </main>
+ 
+diff --git a/public/bipe.js b/public/bipe.js
+new file mode 100644
+index 0000000..7c2906c
+--- /dev/null
++++ b/public/bipe.js
+@@ -0,0 +1,77 @@
++'use strict';
++
++// Sinais sonoros curtos do sistema, gerados pelo proprio navegador (Web Audio).
++// Nao usa arquivos externos. O audio so toca depois de uma interacao do usuario,
++// conforme a politica de reproducao automatica dos navegadores.
++
++const Bipe = (() => {
++  let ctx = null;
++
++  function context() {
++    const AudioCtx = window.AudioContext || window.webkitAudioContext;
++    if (!AudioCtx) return null;
++    if (!ctx) {
++      try { ctx = new AudioCtx(); } catch (err) { return null; }
++    }
++    return ctx;
++  }
++
++  function unlock() {
++    const audio = context();
++    if (audio && audio.state === 'suspended') audio.resume().catch(() => {});
++  }
++
++  for (const type of ['pointerdown', 'keydown', 'touchstart']) {
++    window.addEventListener(type, unlock, { passive: true });
++  }
++
++  function tone(audio, freq, start, duration, wave, volume) {
++    const osc = audio.createOscillator();
++    const gain = audio.createGain();
++    osc.type = wave || 'sine';
++    osc.frequency.setValueAtTime(freq, start);
++    gain.gain.setValueAtTime(0.0001, start);
++    gain.gain.exponentialRampToValueAtTime(volume || 0.06, start + 0.012);
++    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
++    osc.connect(gain);
++    gain.connect(audio.destination);
++    osc.start(start);
++    osc.stop(start + duration + 0.03);
++  }
++
++  const SOUNDS = {
++    // Codigo reconhecido: um tom curto e claro.
++    ok: (audio, now) => tone(audio, 880, now, 0.09, 'sine', 0.06),
++    // Produto adicionado/operacao confirmada: dois tons ascendentes.
++    add: (audio, now) => {
++      tone(audio, 988, now, 0.07, 'sine', 0.055);
++      tone(audio, 1319, now + 0.08, 0.1, 'sine', 0.055);
++    },
++    // Erro: tom grave, diferente dos demais.
++    erro: (audio, now) => {
++      tone(audio, 196, now, 0.16, 'triangle', 0.07);
++      tone(audio, 165, now + 0.17, 0.2, 'triangle', 0.06);
++    }
++  };
++
++  function emit(kind) {
++    const audio = context();
++    const sound = SOUNDS[kind];
++    if (!audio || !sound) return;
++    if (audio.state === 'suspended') {
++      audio.resume().then(() => sound(audio, audio.currentTime + 0.01)).catch(() => {});
++      return;
++    }
++    sound(audio, audio.currentTime + 0.01);
++  }
++
++  return {
++    play(kind) {
++      if (kind === 'off') return;
++      emit(SOUNDS[kind] ? kind : 'ok');
++    },
++    unlock
++  };
++})();
++
++window.Bipe = Bipe;
+diff --git a/public/common.js b/public/common.js
+index 9d968fa..cb71db4 100644
+--- a/public/common.js
++++ b/public/common.js
+@@ -34,7 +34,29 @@ async function api(url, body) {
+   return data;
+ }
+ 
++// Marca uma tabela como ocupada durante uma consulta demorada.
++function setTableBusy(wrap, on) {
++  if (!wrap) return;
++  wrap.classList.toggle('is-loading', Boolean(on));
++  if (on) wrap.setAttribute('aria-busy', 'true');
++  else wrap.removeAttribute('aria-busy');
++}
++
++// Linhas de esqueleto para a primeira carga de uma tabela.
++function skeletonRows(tbody, columns, rows = 5) {
++  if (!tbody) return;
++  const cells = Array.from({ length: columns }, (_, index) =>
++    `<td><span class="skeleton ${index === 0 ? 'sk-title' : 'sk-sub'}"></span></td>`).join('');
++  tbody.innerHTML = Array.from({ length: rows }, () => `<tr class="skeleton-tr">${cells}</tr>`).join('');
++}
++
++// Estado de carregamento de um botao (usa o helper do shell).
++function busyButton(button, on, label) {
++  Shell.busy(button, on, label);
++}
++
+ // Confere a sessao e a partida, depois mostra a tela.
++// O cartao de carregamento cobre a espera e o conteudo so aparece pronto.
+ async function openStorePage(load) {
+   $('loading').hidden = false;
+   $('retry').hidden = true;
+diff --git a/public/estoque.html b/public/estoque.html
+index 1527b86..a431499 100644
+--- a/public/estoque.html
++++ b/public/estoque.html
+@@ -13,17 +13,25 @@
+ </head>
+ <body class="shell">
+   <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando estoque...</strong>
++      <span class="meta">Conferindo sessão, supermercado e saldos.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
+     <div id="content" hidden>
+       <div class="page-head">
+-        <div><h1>Estoque</h1><p class="meta">Saldos dos produtos deste supermercado.</p></div>
++        <div>
++          <p class="eyebrow">Operação</p>
++          <h1>Estoque</h1>
++          <p class="meta">Saldos dos produtos deste supermercado.</p>
++        </div>
+         <div class="head-actions">
+-          <button type="button" data-move="entry">Entrada</button>
+-          <button type="button" data-move="exit">Saída</button>
+-          <button type="button" data-move="adjustment">Ajuste</button>
+-          <a class="btn" href="/historico.html">Histórico</a>
++          <button type="button" data-move="entry" data-icon="plus">Entrada</button>
++          <button type="button" data-move="exit" data-icon="minus">Saída</button>
++          <button type="button" data-move="adjustment" data-icon="refresh">Ajuste</button>
++          <a class="btn" href="/historico.html" data-icon="history">Histórico</a>
+         </div>
+       </div>
+       <section class="stats" aria-label="Resumo do estoque">
+@@ -33,11 +41,15 @@
+         <article class="stat"><span class="stat-label">Sem estoque</span><strong id="s-out">-</strong></article>
+         <article class="stat"><span class="stat-label">Valor estimado (custo)</span><strong id="s-value">-</strong></article>
+       </section>
+-      <p id="note" class="meta"></p>
++      <details class="details-inline">
++        <summary>Sobre os totais</summary>
++        <p id="note" class="meta" style="margin:0"></p>
++      </details>
+       <div class="toolbar">
+-        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome ou código de barras"></div>
++        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" data-barcode-input="true" placeholder="Nome ou código de barras"></div>
++        <button id="reader" class="ghost" type="button" data-icon="camera" title="Ler código de barras com a câmera">Leitor</button>
+       </div>
+-      <div class="table-wrap"><table class="users-table">
++      <div class="table-wrap" id="table-wrap"><table class="users-table">
+         <thead><tr><th>Produto</th><th>Código de barras</th><th>Categoria</th><th class="num">Quantidade atual</th><th class="num">Estoque mínimo</th><th class="num">Preço de custo</th><th>Situação</th></tr></thead>
+         <tbody id="rows"></tbody>
+       </table></div>
+@@ -47,9 +59,13 @@
+   </main>
+   <dialog id="m-dialog" class="dialog">
+     <form id="m-form" novalidate>
++      <p class="eyebrow">Movimentação</p>
+       <h2 id="m-title">Movimentação</h2>
+       <div class="field"><label for="m-search">Buscar produto</label><input id="m-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
+       <div class="field"><label for="m-product">Produto *</label><select id="m-product"></select></div>
++      <div class="head-actions" style="margin:-6px 0 14px">
++        <button type="button" id="m-reader" class="ghost small" data-icon="camera">Ler código</button>
++      </div>
+       <p id="m-balance" class="meta" role="status"></p>
+       <div class="field"><label for="m-quantity" id="m-quantity-label">Quantidade *</label><input id="m-quantity" inputmode="decimal" autocomplete="off"></div>
+       <p id="m-difference" class="meta" role="status"></p>
+@@ -60,12 +76,14 @@
+       <p id="m-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+         <button class="ghost" type="button" id="m-cancel" data-dismiss>Fechar</button>
+-        <button type="submit" id="m-save">Registrar</button>
++        <button type="submit" id="m-save" data-icon="check">Registrar</button>
+       </div>
+     </form>
+   </dialog>
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/bipe.js"></script>
++  <script src="/leitor.js"></script>
+   <script src="/estoque.js"></script>
+   <script src="/seletor-produto.js"></script>
+   <script src="/movimentar.js"></script>
+diff --git a/public/estoque.js b/public/estoque.js
+index e0f9009..e1b757e 100644
+--- a/public/estoque.js
++++ b/public/estoque.js
+@@ -45,8 +45,14 @@ function showSummary(s) {
+ async function load() {
+   const current = ++request;
+   const params = new URLSearchParams({ supermarketId: store.id, q: $('q').value, page });
+-  const data = await api(`/api/stock?${params}`);
+-  if (current !== request) return;
++  setTableBusy($('table-wrap'), true);
++  let data;
++  try {
++    data = await api(`/api/stock?${params}`);
++  } finally {
++    if (current === request) setTableBusy($('table-wrap'), false);
++  }
++  if (current !== request) return null;
+ 
+   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
+   if (page > last) { page = last; return load(); }
+@@ -60,6 +66,33 @@ async function load() {
+   $('count').textContent = `${data.total} produto(s) - página ${page} de ${last}`;
+   $('prev').disabled = page <= 1;
+   $('next').disabled = page >= last;
++  return data;
++}
++
++// Leitura por leitor fisico ou camera fora do dialogo de movimentacao.
++let lastRead = { code: '', at: 0 };
++async function scanEstoque(raw) {
++  const code = String(raw || '').trim();
++  if (!code) return;
++  const now = Date.now();
++  if (lastRead.code === code && now - lastRead.at < 1500) return;
++  lastRead = { code, at: now };
++  $('q').value = code;
++  page = 1;
++  try {
++    const data = await load();
++    if (!data) return;
++    if (data.total) {
++      if (window.Bipe) Bipe.play('ok');
++      showMessage(data.total === 1 ? `Produto encontrado: ${data.products[0].name}.` : `${data.total} produtos encontrados para o código lido.`, true);
++    } else {
++      if (window.Bipe) Bipe.play('erro');
++      showMessage(`Nenhum produto com o código "${code}".`);
++    }
++  } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
++    showMessage(err.message);
++  }
+ }
+ 
+ function reload() {
+diff --git a/public/historico.html b/public/historico.html
+index cf5fe5c..4230209 100644
+--- a/public/historico.html
++++ b/public/historico.html
+@@ -13,21 +13,34 @@
+ </head>
+ <body class="shell">
+   <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando histórico...</strong>
++      <span class="meta">Conferindo sessão, supermercado e movimentações.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
+     <div id="content" hidden>
+       <div class="page-head">
+-        <div><h1>Histórico de estoque</h1><p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p></div>
++        <div>
++          <p class="eyebrow">Estoque</p>
++          <h1>Histórico de estoque</h1>
++          <p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p>
++        </div>
+       </div>
+       <div class="row">
+         <div class="field"><label for="h-search">Buscar produto</label><input id="h-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
+         <div class="field"><label for="h-product">Produto</label><select id="h-product"></select></div>
+-        <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
+-        <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
+-        <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
+       </div>
+-      <div class="table-wrap"><table class="users-table">
++      <details class="details-inline">
++        <summary>Mais filtros (tipo e período)</summary>
++        <div class="row">
++          <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
++          <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
++          <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
++        </div>
++      </details>
++      <div class="table-wrap" id="table-wrap"><table class="users-table">
+         <thead><tr><th>Data e hora</th><th>Produto</th><th>Tipo</th><th class="num">Quantidade</th><th class="num">Saldo anterior</th><th class="num">Saldo posterior</th><th>Motivo ou observação</th><th>Usuário</th></tr></thead>
+         <tbody id="rows"></tbody>
+       </table></div>
+diff --git a/public/historico.js b/public/historico.js
+index 8e188c0..ef65ddc 100644
+--- a/public/historico.js
++++ b/public/historico.js
+@@ -50,7 +50,13 @@ async function load() {
+ 
+   const params = new URLSearchParams({ supermarketId: store.id, view: 'history', page,
+     product: $('h-product').value, type: $('h-type').value, from: day(from, 0), to: day(to, 1) });
+-  const data = await api(`/api/stock?${params}`);
++  setTableBusy($('table-wrap'), true);
++  let data;
++  try {
++    data = await api(`/api/stock?${params}`);
++  } finally {
++    if (current === request) setTableBusy($('table-wrap'), false);
++  }
+   if (current !== request) return;
+ 
+   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
+diff --git a/public/importar.html b/public/importar.html
+index 0b8de02..c2925d4 100644
+--- a/public/importar.html
++++ b/public/importar.html
+@@ -13,35 +13,53 @@
+ </head>
+ <body class="shell">
+   <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando importação...</strong>
++      <span class="meta">Conferindo sessão e supermercado.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
+     <div id="content" hidden>
+       <div class="page-head">
+-        <div><h1>Importar planilha</h1><p class="meta">Arquivo .xlsx (primeira aba) ou .csv, com até 5.000 produtos e 3 MB.</p></div>
+-        <div class="head-actions"><a class="btn" id="template" download="modelo-produtos.csv">Baixar modelo CSV</a></div>
++        <div>
++          <p class="eyebrow">Produtos</p>
++          <h1>Importar planilha</h1>
++          <p class="meta">Arquivo .xlsx (primeira aba) ou .csv, com até 5.000 produtos e 3 MB.</p>
++        </div>
++        <div class="head-actions"><a class="btn" id="template" download="modelo-produtos.csv" data-icon="download">Baixar modelo CSV</a></div>
+       </div>
+-      <p class="meta">Obrigatórias: Código de barras, Nome do produto e Preço de venda. No Excel, formate os códigos como Texto para não perder zeros à esquerda.</p>
++      <details class="details-inline">
++        <summary>Orientações para a planilha</summary>
++        <p class="meta" style="margin:0">Obrigatórias: Código de barras, Nome do produto e Preço de venda. No Excel, formate os códigos como Texto para não perder zeros à esquerda.</p>
++      </details>
+       <label for="file">Arquivo</label>
+       <input id="file" type="file" accept=".xlsx,.csv">
++      <p id="file-loading" class="loading-note" role="status" hidden>
++        <span class="spinner small" aria-hidden="true"></span>
++        <span>Lendo o arquivo e gerando a prévia...</span>
++      </p>
+       <section id="preview" hidden>
+         <h2>Prévia: nada foi gravado ainda</h2>
+         <p class="meta" id="ignored"></p>
+         <div class="head-actions" id="tabs"></div>
+-        <div class="table-wrap"><table class="users-table"><thead><tr><th>Linha</th><th>Código de barras</th><th>Nome</th><th>Detalhes</th></tr></thead><tbody id="rows"></tbody></table></div>
+-        <div class="dialog-actions"><button id="discard" class="ghost" type="button">Descartar</button><button id="confirm" type="button">Confirmar importação</button></div>
++        <div class="table-wrap" id="preview-wrap"><table class="users-table"><thead><tr><th>Linha</th><th>Código de barras</th><th>Nome</th><th>Detalhes</th></tr></thead><tbody id="rows"></tbody></table></div>
++        <div class="dialog-actions"><button id="discard" class="ghost" type="button" data-icon="trash">Descartar</button><button id="confirm" type="button" data-icon="check">Confirmar importação</button></div>
+       </section>
+       <section id="report" class="panel" hidden>
+         <h2>Relatório da importação</h2>
+         <p id="report-text"></p>
+-        <a class="btn" id="errors" download="rejeitados.csv">Baixar linhas rejeitadas</a>
+-        <a class="btn" href="/produtos.html">Ver produtos</a>
++        <div class="head-actions">
++          <a class="btn" id="errors" download="rejeitados.csv" data-icon="download">Baixar linhas rejeitadas</a>
++          <a class="btn ghost" href="/produtos.html" data-icon="box">Ver produtos</a>
++        </div>
+       </section>
+     </div>
+   </main>
+ 
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/bipe.js"></script>
+   <script src="/importar.js"></script>
+ </body>
+ </html>
+diff --git a/public/importar.js b/public/importar.js
+index 8259405..f90d574 100644
+--- a/public/importar.js
++++ b/public/importar.js
+@@ -57,18 +57,21 @@ async function makePreview() {
+   $('preview').hidden = false;
+ }
+ 
+-async function run(task) {
++async function run(task, button, label) {
+   if (busy) return;
+   busy = true;
+   for (const id of ['file', 'confirm', 'discard']) $(id).disabled = true;
++  if (button) busyButton(button, true, label);
+   try {
+     await task();
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     showMessage(err.message);
+   }
+   busy = false;
+   $('file').disabled = false;
+   $('discard').disabled = false;
++  if (button) busyButton(button, false);
+   $('confirm').disabled = !preview || !(preview.summary.new + preview.summary.update);
+ }
+ 
+@@ -80,14 +83,19 @@ $('file').addEventListener('change', () => run(async () => {
+   $('preview').hidden = true;
+   preview = null;
+   if (file.size > 3 * 1024 * 1024) throw new Error('O arquivo passa de 3 MB.');
+-  const dataUrl = await new Promise((resolve, reject) => {
+-    const reader = new FileReader();
+-    reader.onload = () => resolve(reader.result);
+-    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
+-    reader.readAsDataURL(file);
+-  });
+-  upload = { filename: file.name, file: dataUrl.split(',')[1] };
+-  await makePreview();
++  $('file-loading').hidden = false;
++  try {
++    const dataUrl = await new Promise((resolve, reject) => {
++      const reader = new FileReader();
++      reader.onload = () => resolve(reader.result);
++      reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
++      reader.readAsDataURL(file);
++    });
++    upload = { filename: file.name, file: dataUrl.split(',')[1] };
++    await makePreview();
++  } finally {
++    $('file-loading').hidden = true;
++  }
+ }));
+ 
+ $('confirm').addEventListener('click', () => run(async () => {
+@@ -107,8 +115,9 @@ $('confirm').addEventListener('click', () => run(async () => {
+     ...rows.filter((r) => r.kind === 'error').map((r) => [r.line, r.barcode, r.name, r.errors.join(' | ')])]);
+   clearPreview();
+   $('report').hidden = false;
++  if (window.Bipe) Bipe.play('add');
+   showMessage('Importação concluída.', true);
+-}));
++}), $('confirm'), 'Importando...');
+ 
+ $('discard').addEventListener('click', clearPreview);
+ $('template').href = csvUrl([['Código de barras', 'Nome do produto', 'Preço de venda', 'Código interno', 'Categoria', 'Marca', 'Preço de custo', 'Quantidade inicial', 'Estoque mínimo', 'Unidade', 'Validade']]);
+diff --git a/public/index.html b/public/index.html
+index 3ce1ee7..b335c4b 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -12,8 +12,14 @@
+   <link rel="stylesheet" href="/style.css">
+ </head>
+ <body class="login">
+-  <div class="login-brand"><div class="brand">Supermercado Simulator</div></div>
++  <div class="login-brand">
++    <div class="brand">
++      <span class="login-eyebrow">Sistema de gestão</span>
++      Supermercado Simulator
++    </div>
++  </div>
+   <main class="card">
++    <p class="eyebrow">Acesso restrito</p>
+     <h1>Entrar</h1>
+     <p class="subtitle">Informe seu usuário e senha.</p>
+ 
+diff --git a/public/leitor.js b/public/leitor.js
+new file mode 100644
+index 0000000..57fa351
+--- /dev/null
++++ b/public/leitor.js
+@@ -0,0 +1,383 @@
++'use strict';
++
++// Leitor de codigo de barras do Supermercado Simulator.
++// Formas de leitura:
++//  1. Leitor fisico USB ou Bluetooth (teclado): captura a sequencia rapida + Enter.
++//  2. Camera do celular ou do computador (BarcodeDetector do navegador).
++// A camera so e ligada quando o usuario pede e e liberada ao parar ou fechar.
++
++const Leitor = (() => {
++  let onCode = null;
++  let onStatus = null;
++  let keyboardReady = false;
++
++  let buffer = '';
++  let lastKey = 0;
++  let gaps = [];
++  let interceptTarget = null;
++  let interceptValue = null;
++
++  let dialog = null;
++  let stream = null;
++  let video = null;
++  let detector = null;
++  let timer = null;
++  let reading = false;
++  let deviceId = '';
++  let lastRead = { value: '', at: 0 };
++
++  // ---------- Leitor fisico (teclado) ----------
++
++  function resetBuffer() {
++    buffer = '';
++    gaps = [];
++    lastKey = 0;
++    interceptTarget = null;
++    interceptValue = null;
++  }
++
++  function bindKeyboard() {
++    if (keyboardReady) return;
++    keyboardReady = true;
++    document.addEventListener('keydown', (event) => {
++      if (!onCode || event.ctrlKey || event.altKey || event.metaKey) return;
++      const target = event.target;
++      const editable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
++        target.tagName === 'SELECT' || target.isContentEditable));
++      const barcodeField = editable && target.dataset && target.dataset.barcodeInput === 'true';
++      // Campo proprio de codigo: a digitacao segue no campo, como teclado normal.
++      if (barcodeField) { resetBuffer(); return; }
++
++      if (event.key === 'Enter') {
++        const code = buffer.trim();
++        const rapid = gaps.length >= 2 && gaps.reduce((a, b) => a + b, 0) / gaps.length <= 45;
++        const restore = interceptTarget;
++        const original = interceptValue;
++        resetBuffer();
++        if (code.length >= 3 && rapid) {
++          // Leitura rapida em campo errado: devolve o valor anterior do campo.
++          if (restore && original !== null && restore.isConnected) {
++            restore.value = original;
++            restore.dispatchEvent(new Event('input', { bubbles: true }));
++          }
++          event.preventDefault();
++          accept(code, 'keyboard');
++        }
++        return;
++      }
++
++      if (event.key.length !== 1) return;
++      if (!/[0-9A-Za-z-]/.test(event.key)) { resetBuffer(); return; }
++
++      const now = performance.now();
++      const gap = lastKey ? now - lastKey : 0;
++      if (lastKey && gap > 250) {
++        buffer = '';
++        gaps = [];
++        interceptTarget = null;
++        interceptValue = null;
++      } else if (lastKey) {
++        gaps.push(gap);
++      }
++      if (buffer.length < 64) buffer += event.key;
++      lastKey = now;
++
++      if (editable) {
++        if (gap === 0) {
++          // Guarda o valor de antes do primeiro caractere para poder restaurar.
++          interceptTarget = target;
++          interceptValue = target.value;
++        } else if (gap <= 40) {
++          // Sequencia rapida de leitor: impede que o codigo entre no campo.
++          if (!interceptTarget) {
++            interceptTarget = target;
++            interceptValue = target.value;
++          }
++          event.preventDefault();
++        }
++      }
++    }, true);
++  }
++
++  // ---------- Dialogo da camera ----------
++
++  function status(text, kind) {
++    if (dialog) {
++      const box = dialog.querySelector('#leitor-status');
++      if (box) {
++        box.textContent = text || '';
++        box.className = `meta leitor-status${kind ? ` ${kind}` : ''}`;
++      }
++    }
++    if (onStatus) onStatus(text || '', kind || '');
++  }
++
++  function dialogMessage(text) {
++    if (!dialog) return;
++    const box = dialog.querySelector('#leitor-message');
++    box.textContent = text || '';
++    box.hidden = !text;
++  }
++
++  function cameraSupported() {
++    return typeof window.BarcodeDetector === 'function' &&
++      Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
++  }
++
++  function buildDialog() {
++    if (dialog) return dialog;
++    dialog = document.createElement('dialog');
++    dialog.id = 'leitor-dialog';
++    dialog.className = 'dialog leitor-dialog';
++    dialog.setAttribute('aria-labelledby', 'leitor-title');
++    dialog.innerHTML = `
++      <div class="leitor-head">
++        <p class="eyebrow">Leitura de código</p>
++        <h2 id="leitor-title">Leitor de código de barras</h2>
++        <p class="meta">Use a câmera ou um leitor físico USB/Bluetooth. A câmera só liga quando você pedir.</p>
++      </div>
++      <p id="leitor-message" class="message" role="alert" hidden></p>
++      <div class="leitor-camera-field">
++        <label for="leitor-camera">Câmera</label>
++        <select id="leitor-camera" disabled><option value="">Verificando câmeras...</option></select>
++      </div>
++      <div class="leitor-stage" id="leitor-stage" hidden>
++        <video id="leitor-video" playsinline muted></video>
++        <span class="leitor-frame" aria-hidden="true"></span>
++      </div>
++      <p id="leitor-status" class="meta leitor-status" role="status"></p>
++      <div class="dialog-actions">
++        <button type="button" id="leitor-close" class="ghost">Fechar</button>
++        <button type="button" id="leitor-stop" class="ghost" hidden data-icon="stop">Parar câmera</button>
++        <button type="button" id="leitor-start" class="pdv-primary" data-icon="camera">Ligar câmera</button>
++      </div>`;
++    document.body.append(dialog);
++
++    for (const el of dialog.querySelectorAll('[data-icon]')) {
++      if (window.Shell && !el.querySelector('svg')) {
++        el.insertAdjacentHTML('afterbegin', Shell.icon(el.dataset.icon));
++      }
++    }
++
++    video = dialog.querySelector('#leitor-video');
++    const select = dialog.querySelector('#leitor-camera');
++    dialog.querySelector('#leitor-close').addEventListener('click', () => dialog.close());
++    dialog.querySelector('#leitor-start').addEventListener('click', startCamera);
++    dialog.querySelector('#leitor-stop').addEventListener('click', () => stopCamera('Câmera desligada.'));
++    select.addEventListener('change', () => {
++      deviceId = select.value;
++      if (reading) startCamera();
++    });
++    dialog.addEventListener('close', () => stopCamera(''));
++    dialog.addEventListener('cancel', () => stopCamera(''));
++    return dialog;
++  }
++
++  async function listCameras() {
++    const select = dialog.querySelector('#leitor-camera');
++    try {
++      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
++      const devices = await navigator.mediaDevices.enumerateDevices();
++      const cameras = devices.filter((item) => item.kind === 'videoinput');
++      const previous = select.value || deviceId;
++      select.replaceChildren();
++      if (!cameras.length) {
++        select.append(new Option('Nenhuma câmera encontrada', ''));
++        select.disabled = true;
++        return;
++      }
++      cameras.forEach((camera, index) => {
++        select.append(new Option(camera.label || `Câmera ${index + 1}`, camera.deviceId));
++      });
++      select.disabled = cameras.length < 2;
++      if (previous && cameras.some((camera) => camera.deviceId === previous)) select.value = previous;
++    } catch (err) {
++      // Sem lista de dispositivos: usa a camera padrao.
++    }
++  }
++
++  function cameraError(err) {
++    const name = err && err.name;
++    if (name === 'NotAllowedError' || name === 'SecurityError') {
++      return 'Permissão da câmera negada. Libere a câmera nas configurações do navegador e tente de novo.';
++    }
++    if (name === 'NotFoundError' || name === 'OverconstrainedError') {
++      return 'Nenhuma câmera encontrada neste aparelho.';
++    }
++    if (name === 'NotReadableError') {
++      return 'A câmera está em uso por outro aplicativo. Feche-o e tente de novo.';
++    }
++    return 'Não foi possível abrir a câmera. Confira a permissão do navegador.';
++  }
++
++  function selectCameraField(value) {
++    const select = dialog.querySelector('#leitor-camera');
++    if (value && select && [...select.options].some((option) => option.value === value)) {
++      select.value = value;
++    }
++  }
++
++  function setButtons(active) {
++    if (!dialog) return;
++    dialog.querySelector('#leitor-start').hidden = active;
++    dialog.querySelector('#leitor-stop').hidden = !active;
++  }
++
++  async function startCamera() {
++    dialogMessage('');
++    if (!cameraSupported()) {
++      dialogMessage('Este navegador não oferece leitura por câmera. Use um leitor físico USB/Bluetooth ou digite o código.');
++      return;
++    }
++    stopCamera('');
++    const select = dialog.querySelector('#leitor-camera');
++    const chosen = select && select.value ? select.value : deviceId;
++
++    const startButton = dialog.querySelector('#leitor-start');
++    startButton.disabled = true;
++    status('Abrindo câmera...');
++
++    try {
++      const constraints = {
++        video: chosen ? { deviceId: { exact: chosen } } : { facingMode: 'environment' },
++        audio: false
++      };
++      stream = await navigator.mediaDevices.getUserMedia(constraints);
++      const track = stream.getVideoTracks()[0];
++      if (track && track.getSettings) {
++        const settings = track.getSettings();
++        if (settings.deviceId) {
++          deviceId = settings.deviceId;
++          selectCameraField(deviceId);
++        }
++      }
++
++      await listCameras();
++      dialog.querySelector('#leitor-camera').disabled = false;
++      if (select.options.length === 1) select.disabled = true;
++
++      video.srcObject = stream;
++      dialog.querySelector('#leitor-stage').hidden = false;
++      await video.play().catch(() => {});
++
++      if (!detector) {
++        const formats = typeof window.BarcodeDetector.getSupportedFormats === 'function'
++          ? await window.BarcodeDetector.getSupportedFormats().catch(() => [])
++          : [];
++        const wanted = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code'];
++        const use = formats.length ? wanted.filter((format) => formats.includes(format)) : [];
++        detector = use.length ? new window.BarcodeDetector({ formats: use }) : new window.BarcodeDetector();
++      }
++
++      reading = true;
++      setButtons(true);
++      status('Aponte a câmera para o código de barras.');
++      scanLoop();
++    } catch (err) {
++      stopCamera('');
++      dialogMessage(cameraError(err));
++    } finally {
++      startButton.disabled = false;
++    }
++  }
++
++  function scanLoop() {
++    if (!reading) return;
++    timer = setTimeout(async () => {
++      if (!reading) return;
++      try {
++        if (video && video.readyState >= 2) {
++          const codes = await detector.detect(video);
++          const value = codes && codes.length && codes[0].rawValue ? String(codes[0].rawValue).trim() : '';
++          if (value) {
++            accept(value, 'camera');
++            return;
++          }
++        }
++      } catch (err) {
++        // Quadro sem leitura: tenta de novo.
++      }
++      scanLoop();
++    }, 220);
++  }
++
++  function stopCamera(text) {
++    reading = false;
++    clearTimeout(timer);
++    timer = null;
++    if (stream) {
++      for (const track of stream.getTracks()) track.stop();
++      stream = null;
++    }
++    if (video) {
++      try { video.pause(); } catch (err) { /* sem video */ }
++      video.srcObject = null;
++      video.removeAttribute('src');
++    }
++    if (dialog) {
++      const stage = dialog.querySelector('#leitor-stage');
++      if (stage) stage.hidden = true;
++      setButtons(false);
++    }
++    if (text) status(text);
++  }
++
++  // ---------- Codigo reconhecido ----------
++
++  function accept(value, source) {
++    const code = String(value || '').trim();
++    if (!code || code.length < 3) return;
++    const now = Date.now();
++    if (lastRead.value === code && now - lastRead.at < 1500) return;
++    lastRead = { value: code, at: now };
++
++    if (source === 'camera') {
++      stopCamera('');
++      if (dialog && dialog.open) dialog.close();
++    }
++    status(`Código lido: ${code}`, 'ok');
++    if (onCode) onCode(code, source);
++  }
++
++  // ---------- Interface publica ----------
++
++  function openCamera() {
++    const box = buildDialog();
++    dialogMessage('');
++    if (!cameraSupported()) {
++      status('');
++    } else {
++      status('A câmera está desligada. Clique em Ligar câmera para começar.');
++    }
++    if (!box.open) box.showModal();
++    listCameras()
++      .then(() => {
++        if (!cameraSupported()) {
++          dialogMessage('Este navegador não oferece leitura por câmera. Use um leitor físico USB/Bluetooth ou digite o código.');
++          const start = box.querySelector('#leitor-start');
++          if (start) start.disabled = true;
++        }
++      });
++  }
++
++  function configure(options) {
++    onCode = options && typeof options.onCode === 'function' ? options.onCode : null;
++    onStatus = options && typeof options.onStatus === 'function' ? options.onStatus : null;
++    if (onCode) bindKeyboard();
++    return api;
++  }
++
++  window.addEventListener('pagehide', () => stopCamera(''));
++
++  const api = {
++    configure,
++    openCamera,
++    stopCamera,
++    supported: cameraSupported,
++    isOpen: () => Boolean(dialog && dialog.open),
++    isReading: () => reading
++  };
++  return api;
++})();
++
++window.Leitor = Leitor;
+diff --git a/public/login.js b/public/login.js
+index 16f57cc..b626767 100644
+--- a/public/login.js
++++ b/public/login.js
+@@ -60,7 +60,8 @@ form.addEventListener('submit', async (event) => {
+ 
+   submitting = true;
+   submit.disabled = true;
+-  submit.textContent = 'Entrando...';
++  submit.setAttribute('aria-busy', 'true');
++  submit.innerHTML = '<span class="spinner small" aria-hidden="true"></span><span>Entrando...</span>';
+ 
+   try {
+     const res = await fetch('/api/auth/login', {
+@@ -86,6 +87,7 @@ form.addEventListener('submit', async (event) => {
+     show('Sem conexão com o servidor.');
+   } finally {
+     submit.disabled = false;
++    submit.removeAttribute('aria-busy');
+     submit.textContent = 'Entrar';
+   }
+ });
+diff --git a/public/movimentar.js b/public/movimentar.js
+index 4a8a53f..f44a846 100644
+--- a/public/movimentar.js
++++ b/public/movimentar.js
+@@ -34,11 +34,14 @@ async function openMove(type) {
+   $('m-quantity-label').textContent = MOVES[type].quantity;
+   $('m-detail-label').textContent = MOVES[type].detail;
+   $('m-reason-field').hidden = type !== 'exit';
++  busyButton($('m-save'), true, 'Carregando...');
+   try {
+     await picker.load();
+   } catch (err) {
++    busyButton($('m-save'), false);
+     return showMessage(err.message);
+   }
++  busyButton($('m-save'), false);
+   preview();
+   if (!$('m-dialog').open) $('m-dialog').showModal();
+ }
+@@ -51,13 +54,46 @@ $('m-product').addEventListener('refresh', preview);
+ $('m-quantity').addEventListener('input', preview);
+ $('m-cancel').addEventListener('click', () => $('m-dialog').close());
+ 
++// Leitura de codigo dentro do formulario: busca e seleciona o produto.
++let lastMoveRead = { code: '', at: 0 };
++async function selectByCode(raw) {
++  const code = String(raw || '').trim();
++  if (!code) return;
++  const now = Date.now();
++  if (lastMoveRead.code === code && now - lastMoveRead.at < 1500) return;
++  lastMoveRead = { code, at: now };
++  $('m-search').value = code;
++  try {
++    await picker.load();
++    const match = picker.byBarcode(code);
++    if (match) {
++      $('m-product').value = match.id;
++      preview();
++      if (window.Bipe) Bipe.play('ok');
++      showMessage('', false, $('m-message'));
++    } else {
++      if (window.Bipe) Bipe.play('erro');
++      showMessage(`Nenhum produto com o código "${code}".`, false, $('m-message'));
++    }
++  } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
++    showMessage(err.message, false, $('m-message'));
++  }
++}
++
++Leitor.configure({
++  onCode: (code) => ($('m-dialog').open ? selectByCode(code) : scanEstoque(code))
++});
++$('reader').addEventListener('click', () => Leitor.openCamera());
++$('m-reader').addEventListener('click', () => Leitor.openCamera());
++
+ $('m-form').addEventListener('submit', async (event) => {
+   event.preventDefault();
+   if (saving) return;
+   const product = picker.selected();
+   if (!product) return showMessage('Selecione o produto.', false, $('m-message'));
+   saving = true;
+-  $('m-save').disabled = true;
++  busyButton($('m-save'), true, 'Registrando...');
+   showMessage('', false, $('m-message'));
+   const type = moveType;
+   try {
+@@ -68,11 +104,13 @@ $('m-form').addEventListener('submit', async (event) => {
+     });
+     $('m-dialog').close();
+     await load().catch(() => {});
++    if (window.Bipe) Bipe.play('add');
+     showMessage(MOVES[type].done, true);
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     showMessage(err.message, false, $('m-dialog').open ? $('m-message') : $('message'));
+     await picker.load().catch(() => {}); // mostra o saldo atualizado
+   }
+   saving = false;
+-  $('m-save').disabled = false;
++  busyButton($('m-save'), false);
+ });
+diff --git a/public/pagamento.html b/public/pagamento.html
+index 82f15fd..bc2a133 100644
+--- a/public/pagamento.html
++++ b/public/pagamento.html
+@@ -157,6 +157,7 @@
+ 
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/bipe.js"></script>
+   <script src="/recibo.js"></script>
+   <script src="/pagamento.js"></script>
+ </body>
+diff --git a/public/pagamento.js b/public/pagamento.js
+index e812280..3e9c506 100644
+--- a/public/pagamento.js
++++ b/public/pagamento.js
+@@ -192,6 +192,7 @@ function showDone(sale) {
+   $('view-receipt').href = `/comprovante.html?venda=${encodeURIComponent(sale.number)}`;
+   loadReceipt(sale.number);
+   $('done-title').focus();
++  if (window.Bipe) Bipe.play('add');
+ }
+ 
+ // Tela travada enquanto nao se sabe se a venda enviada foi registrada.
+diff --git a/public/pdv.html b/public/pdv.html
+index 50941a8..c673b2b 100644
+--- a/public/pdv.html
++++ b/public/pdv.html
+@@ -39,7 +39,8 @@
+           <p class="pdv-shortcuts">
+             <span><kbd>F2</kbd> Pagar</span>
+             <span><kbd>F3</kbd> Buscar</span>
+-            <span>Leitor de código adiciona direto</span>
++            <span>Leitor físico USB/Bluetooth ativo</span>
++            <span>Câmera do aparelho no botão Leitor</span>
+           </p>
+         </div>
+       </section>
+@@ -51,11 +52,15 @@
+               <h2 id="search-title">Produtos</h2>
+               <p id="found-note" class="meta" role="status"></p>
+             </div>
++            <div class="pdv-head-tools">
++              <button id="reader-toggle" class="ghost small" type="button" data-icon="camera"
++                      title="Ler código de barras com a câmera">Leitor</button>
++            </div>
+           </header>
+           <form id="search-form" role="search" class="pdv-search">
+             <div class="pdv-search-field">
+               <span class="pdv-search-icon" data-icon="search" aria-hidden="true"></span>
+-              <input id="q" type="search" maxlength="80" autocomplete="off"
++              <input id="q" type="search" maxlength="80" autocomplete="off" data-barcode-input="true"
+                      aria-label="Pesquisar por nome ou código de barras"
+                      placeholder="Nome ou código de barras">
+             </div>
+@@ -120,6 +125,8 @@
+ 
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/bipe.js"></script>
++  <script src="/leitor.js"></script>
+   <script src="/pdv.js"></script>
+ </body>
+ </html>
+diff --git a/public/pdv.js b/public/pdv.js
+index 8443779..c7fef5b 100644
+--- a/public/pdv.js
++++ b/public/pdv.js
+@@ -21,6 +21,7 @@ let busy = false; // uma alteracao do carrinho por vez
+ let searchRequest = 0;
+ let timer = null;
+ let searched = false;
++let lastRead = { code: '', at: 0 };
+ 
+ function element(tag, text, className) {
+   const el = document.createElement(tag);
+@@ -223,12 +224,15 @@ async function add(product) {
+   const step = product.fractional ? Math.min(1, free) : (free >= 1 ? 1 : 0);
+   if (step <= 0) {
+     cartMessage(`Não há mais estoque disponível de ${product.name}.`);
++    if (window.Bipe) Bipe.play('erro');
+     return false;
+   }
+   const next = current
+     ? items().map((item) => (item.id === product.id ? { id: item.id, quantity: round(current + step) } : item))
+     : [...items(), { id: product.id, quantity: step }];
+-  return change(product.id, next);
++  const ok = await change(product.id, next);
++  if (ok && window.Bipe) Bipe.play('add');
++  return ok;
+ }
+ 
+ // Quantidade digitada: aceita virgula; recusa o que o estoque nao cobre.
+@@ -334,7 +338,10 @@ function renderFound() {
+   }));
+   const empty = $('found-empty');
+   if (!searched) {
+-    empty.hidden = true;
++    empty.hidden = false;
++    empty.textContent = $('q').value.trim()
++      ? 'Pressione Enter ou clique em Buscar para pesquisar.'
++      : 'Pesquise pelo nome ou leia um código de barras.';
+     return;
+   }
+   if (found.length) {
+@@ -376,17 +383,61 @@ $('q').addEventListener('input', () => {
+   timer = setTimeout(() => search().catch(showError), 300);
+ });
+ 
++// Codigo reconhecido (leitor fisico ou camera): busca, mostra o produto e adiciona.
++async function scan(raw) {
++  const code = String(raw || '').trim();
++  if (!code || busy) return;
++  const now = Date.now();
++  if (lastRead.code === code && now - lastRead.at < 1500) return;
++  lastRead = { code, at: now };
++  if ($('pdv-sale').hidden) {
++    showSale(true);
++    writeSale();
++    renderCart();
++  }
++  $('q').value = code;
++  try {
++    const data = await search();
++    if (!data) return;
++    if (data.exactId) {
++      const product = data.products.find((p) => p.id === data.exactId);
++      if (window.Bipe) Bipe.play('ok');
++      if (product && await add(product)) {
++        cartMessage(`Código lido: ${product.name} adicionado ao carrinho.`, true);
++      } else if (window.Bipe) {
++        Bipe.play('erro');
++      }
++    } else {
++      if (window.Bipe) Bipe.play('erro');
++      cartMessage(`Código "${code}" não encontrado neste supermercado.`);
++    }
++  } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
++    showError(err);
++  }
++  $('q').focus();
++  $('q').select();
++}
++
+ // Enter (ou leitor de codigo de barras): codigo exato vai direto ao carrinho.
+ $('search-form').addEventListener('submit', async (event) => {
+   event.preventDefault();
+   if (busy) return;
++  const text = $('q').value.trim();
++  if (!text) { $('q').focus(); return; }
+   try {
+     const data = await search();
+-    if (!data || !data.exactId) return;
+-    const product = data.products.find((p) => p.id === data.exactId);
+-    if (product && await add(product)) {
+-      $('q').value = '';
+-      await search();
++    if (!data) return;
++    if (data.exactId) {
++      const product = data.products.find((p) => p.id === data.exactId);
++      if (window.Bipe) Bipe.play('ok');
++      if (product && await add(product)) {
++        cartMessage(`Produto adicionado: ${product.name}.`, true);
++      } else if (window.Bipe) {
++        Bipe.play('erro');
++      }
++    } else if (!data.products.length && window.Bipe) {
++      Bipe.play('erro');
+     }
+   } catch (err) {
+     showError(err);
+@@ -405,17 +456,20 @@ function showSale(open) {
+ async function refresh() {
+   if ($('pdv-sale').hidden || busy) return;
+   await sync(items());
+-  await search().catch(showError);
++  if (searched) await search().catch(showError);
+ }
+ 
+-$('start').addEventListener('click', async () => {
++$('start').addEventListener('click', () => {
+   showSale(true);
+   writeSale();
+   renderCart();
++  renderFound();
+   $('q').focus();
+-  await search().catch(showError);
+ });
+ 
++$('reader-toggle').addEventListener('click', () => Leitor.openCamera());
++Leitor.configure({ onCode: (code) => scan(code) });
++
+ function pay() {
+   if (busy || $('pdv-sale').hidden || $('pay').disabled) return;
+   $('pay').disabled = true;
+@@ -458,12 +512,15 @@ const start = () => openStorePage(async (sm) => {
+ 
+   const saved = readSale();
+   showSale(Boolean(saved));
+-  if (!saved) return;
++  if (!saved) {
++    renderFound();
++    return;
++  }
+   // Mantem o que estava salvo mesmo se a conferencia falhar agora.
+   lines = saved.map((item) => ({ ...item, name: 'Conferindo...', subtotal: 0, unit: '' }));
+   renderCart();
+   if (!await sync(saved, { skeleton: true })) throw new Error('Não foi possível conferir o carrinho.');
+-  await search();
++  renderFound();
+ });
+ $('retry').addEventListener('click', start);
+ start();
+diff --git a/public/produtos.html b/public/produtos.html
+index f7f2525..ababf43 100644
+--- a/public/produtos.html
++++ b/public/produtos.html
+@@ -13,23 +13,32 @@
+ </head>
+ <body class="shell">
+   <main class="page">
+-    <p id="loading" class="meta" role="status">Carregando...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando produtos...</strong>
++      <span class="meta">Conferindo sessão, supermercado e catálogo.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
+     <div id="content" hidden>
+       <div class="page-head">
+-        <div><h1>Produtos</h1><p class="meta">Catálogo exclusivo deste supermercado.</p></div>
++        <div>
++          <p class="eyebrow">Catálogo</p>
++          <h1>Produtos</h1>
++          <p class="meta">Catálogo exclusivo deste supermercado.</p>
++        </div>
+         <div class="head-actions">
+-          <a class="btn" href="/importar.html">Importar planilha</a>
+-          <button id="new" type="button">Novo produto</button>
++          <a class="btn" href="/importar.html" data-icon="upload">Importar planilha</a>
++          <button id="new" type="button" data-icon="plus">Novo produto</button>
+         </div>
+       </div>
+       <div class="toolbar">
+-        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome, código de barras ou código interno"></div>
++        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" data-barcode-input="true" placeholder="Nome, código de barras ou código interno"></div>
+         <select id="category" class="filter" aria-label="Categoria"></select>
+         <select id="status" class="filter" aria-label="Status"><option value="">Todos os status</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select>
++        <button id="reader" class="ghost" type="button" data-icon="camera" title="Ler código de barras com a câmera">Leitor</button>
+       </div>
+-      <div class="table-wrap"><table class="users-table products-table">
++      <div class="table-wrap" id="table-wrap"><table class="users-table products-table">
+         <thead><tr><th>Produto</th><th>Código de barras</th><th class="num">Preço de venda</th><th class="num">Estoque</th><th>Status</th><th>Ações</th></tr></thead>
+         <tbody id="rows"></tbody>
+       </table></div>
+@@ -39,22 +48,33 @@
+   </main>
+   <dialog id="dialog" class="dialog">
+     <form id="form" novalidate>
++      <p class="eyebrow">Cadastro</p>
+       <h2 id="title">Produto</h2>
+       <p class="subtitle" id="subtitle"></p>
+-      <div class="row"><div class="field"><label for="f-barcode">Código de barras *</label><input id="f-barcode" autocomplete="off" maxlength="32"></div><div class="field"><label for="f-internal_code">Código interno</label><input id="f-internal_code" autocomplete="off" maxlength="40"></div></div><div class="row"><div class="field"><label for="f-name">Nome do produto *</label><input id="f-name" autocomplete="off" maxlength="120"></div></div><div class="row"><div class="field"><label for="f-category">Categoria</label><input id="f-category" autocomplete="off" maxlength="60" list="category-list"></div><div class="field"><label for="f-brand">Marca</label><input id="f-brand" autocomplete="off" maxlength="60"></div></div><div class="row"><div class="field"><label for="f-cost_price">Preço de custo (R$)</label><input id="f-cost_price" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-sale_price">Preço de venda (R$) *</label><input id="f-sale_price" autocomplete="off" inputmode="decimal"></div></div><div class="row"><div class="field"><label for="f-stock_qty">Quantidade inicial</label><input id="f-stock_qty" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-min_stock">Estoque mínimo</label><input id="f-min_stock" autocomplete="off" inputmode="decimal"></div></div>
+-      <div class="row"><div class="field"><label for="f-unit">Unidade</label><select id="f-unit"></select></div><div class="field"><label for="f-expires_on">Validade</label><input id="f-expires_on" autocomplete="off" type="date"></div></div>
++      <div class="row"><div class="field"><label for="f-barcode">Código de barras *</label><input id="f-barcode" autocomplete="off" maxlength="32" data-barcode-input="true"></div><div class="field"><label for="f-internal_code">Código interno</label><input id="f-internal_code" autocomplete="off" maxlength="40"></div></div>
++      <div class="row"><div class="field"><label for="f-name">Nome do produto *</label><input id="f-name" autocomplete="off" maxlength="120"></div></div>
++      <div class="row"><div class="field"><label for="f-category">Categoria</label><input id="f-category" autocomplete="off" maxlength="60" list="category-list"></div><div class="field"><label for="f-brand">Marca</label><input id="f-brand" autocomplete="off" maxlength="60"></div></div>
++      <div class="row"><div class="field"><label for="f-sale_price">Preço de venda (R$) *</label><input id="f-sale_price" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-unit">Unidade</label><select id="f-unit"></select></div></div>
++      <div class="row"><div class="field"><label for="f-stock_qty">Quantidade inicial</label><input id="f-stock_qty" autocomplete="off" inputmode="decimal"></div></div>
++      <details class="details-block" id="f-more">
++        <summary>Dados adicionais (custo, estoque mínimo e validade)</summary>
++        <div class="row"><div class="field"><label for="f-cost_price">Preço de custo (R$)</label><input id="f-cost_price" autocomplete="off" inputmode="decimal"></div><div class="field"><label for="f-min_stock">Estoque mínimo</label><input id="f-min_stock" autocomplete="off" inputmode="decimal"></div></div>
++        <div class="row"><div class="field"><label for="f-expires_on">Validade</label><input id="f-expires_on" autocomplete="off" type="date"></div></div>
++      </details>
+       <datalist id="category-list"></datalist>
+       <p id="form-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+         <button id="toggle" class="ghost danger" type="button">Inativar</button>
+         <button id="cancel" class="ghost" type="button" data-dismiss>Fechar</button>
+-        <button id="edit" type="button">Editar</button>
+-        <button id="save" type="submit">Salvar</button>
++        <button id="edit" type="button" data-icon="edit">Editar</button>
++        <button id="save" type="submit" data-icon="check">Salvar</button>
+       </div>
+     </form>
+   </dialog>
+   <script src="/shell.js"></script>
+   <script src="/common.js"></script>
++  <script src="/bipe.js"></script>
++  <script src="/leitor.js"></script>
+   <script src="/produtos.js"></script>
+ </body>
+ </html>
+diff --git a/public/produtos.js b/public/produtos.js
+index 434b027..4c462e8 100644
+--- a/public/produtos.js
++++ b/public/produtos.js
+@@ -28,8 +28,14 @@ function options(select, values, first) {
+ async function load() {
+   const current = ++request;
+   const params = new URLSearchParams({ supermarketId: store.id, q: $('q').value, category: $('category').value, status: $('status').value, page });
+-  const data = await api(`/api/products?${params}`);
+-  if (current !== request) return;
++  setTableBusy($('table-wrap'), true);
++  let data;
++  try {
++    data = await api(`/api/products?${params}`);
++  } finally {
++    if (current === request) setTableBusy($('table-wrap'), false);
++  }
++  if (current !== request) return null;
+ 
+   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
+   if (page > last) { page = last; return load(); }
+@@ -65,8 +71,40 @@ async function load() {
+   $('count').textContent = `${data.total} produto(s) - página ${page} de ${last}`;
+   $('prev').disabled = page <= 1;
+   $('next').disabled = page >= last;
++  return data;
+ }
+ 
++// Leitura por leitor fisico ou camera: busca o codigo e mostra o resultado.
++let lastRead = { code: '', at: 0 };
++async function scan(raw) {
++  const code = String(raw || '').trim();
++  if (!code) return;
++  const now = Date.now();
++  if (lastRead.code === code && now - lastRead.at < 1500) return;
++  lastRead = { code, at: now };
++  $('q').value = code;
++  $('category').value = '';
++  $('status').value = '';
++  page = 1;
++  try {
++    const data = await load();
++    if (!data) return;
++    if (data.total) {
++      if (window.Bipe) Bipe.play('ok');
++      showMessage(data.total === 1 ? `Produto encontrado: ${data.products[0].name}.` : `${data.total} produtos encontrados para o código lido.`, true);
++    } else {
++      if (window.Bipe) Bipe.play('erro');
++      showMessage(`Nenhum produto com o código "${code}".`);
++    }
++  } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
++    showMessage(err.message);
++  }
++}
++
++$('reader').addEventListener('click', () => Leitor.openCamera());
++Leitor.configure({ onCode: (code) => { if (!$('dialog').open) scan(code); } });
++
+ function reload() {
+   load().catch((err) => showMessage(err.message));
+ }
+@@ -92,6 +130,7 @@ function fill() {
+ async function open(id, editing) {
+   showMessage('');
+   showMessage('', false, $('form-message'));
++  $('f-more').open = false;
+   try {
+     product = id ? (await api(`/api/products?supermarketId=${store.id}&id=${id}`)).product : null;
+   } catch (err) {
+@@ -107,25 +146,28 @@ $('form').addEventListener('submit', async (event) => {
+   event.preventDefault();
+   if (saving || $('save').hidden) return;
+   saving = true;
+-  $('save').disabled = true;
++  busyButton($('save'), true, 'Salvando...');
+   const values = Object.fromEntries(FIELDS.map((name) => [name, $(`f-${name}`).value]));
+   try {
+     await api('/api/products', { action: product ? 'update' : 'create', supermarketId: store.id,
+       id: product?.id, updatedAt: product?.updated_at, product: values });
+     $('dialog').close();
++    if (window.Bipe) Bipe.play('add');
+     showMessage(product ? 'Produto atualizado.' : 'Produto cadastrado.', true);
+     reload();
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     showMessage(err.message, false, $('form-message'));
+   }
+   saving = false;
+-  $('save').disabled = false;
++  busyButton($('save'), false);
+ });
+ 
+ $('toggle').addEventListener('click', async () => {
+   const active = !product.active;
+   const unsaved = $('save').hidden ? '' : ' Alterações não salvas no formulário serão perdidas.';
+   if (!window.confirm(`${active ? 'Reativar' : 'Inativar'} "${product.name}"?${unsaved}`)) return;
++  busyButton($('toggle'), true, 'Aguarde...');
+   try {
+     await api('/api/products', { action: 'set_status', supermarketId: store.id, id: product.id, active });
+     $('dialog').close();
+@@ -134,6 +176,7 @@ $('toggle').addEventListener('click', async () => {
+   } catch (err) {
+     showMessage(err.message, false, $('form-message'));
+   }
++  busyButton($('toggle'), false);
+ });
+ 
+ $('edit').addEventListener('click', () => setMode(true));
+diff --git a/public/seletor-produto.js b/public/seletor-produto.js
+index 2da6d49..5f5e130 100644
+--- a/public/seletor-produto.js
++++ b/public/seletor-produto.js
+@@ -29,5 +29,9 @@ function productPicker(search, select, { all, first }) {
+     timer = setTimeout(() => load().catch((err) => showMessage(err.message)), 300);
+   });
+ 
+-  return { load, selected: () => found.get(select.value) || null };
++  return {
++    load,
++    selected: () => found.get(select.value) || null,
++    byBarcode: (code) => [...found.values()].find((p) => p.barcode === code) || null
++  };
+ }
+diff --git a/public/shell.js b/public/shell.js
+index 4c7f6a6..e7f4c1d 100644
+--- a/public/shell.js
++++ b/public/shell.js
+@@ -114,6 +114,10 @@ const Shell = (() => {
+     check: '<path d="M4 12.5l5 5L20 6.5"/>',
+     alert: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.2"/>',
+     barcode: '<path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14"/>',
++    camera: '<path d="M4 7h3l2-2.5h6L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.2"/>',
++    edit: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M14 6l4 4"/>',
++    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
++    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.2M10 10h.2M14 10h.2M18 10h.2M7 14h10"/>',
+     wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><path d="M16 13.5h2"/>',
+     card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/>',
+     banknote: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.7"/><path d="M6 9.5v.2M18 14.5v.2"/>',
+@@ -127,6 +131,50 @@ const Shell = (() => {
+   const soon = (label) =>
+     `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
+ 
++  // Barra de progresso exibida ao trocar de tela.
++  document.body.insertAdjacentHTML('afterbegin', '<div class="route-progress" id="route-progress" aria-hidden="true"></div>');
++  const progress = () => $('route-progress');
++  function startRoute() {
++    if (progress()) progress().classList.add('is-active');
++  }
++  function stopRoute() {
++    if (progress()) progress().classList.remove('is-active');
++  }
++  document.addEventListener('click', (event) => {
++    const link = event.target.closest && event.target.closest('a[href]');
++    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
++    if (link.hasAttribute('download') || link.target === '_blank') return;
++    const href = link.getAttribute('href') || '';
++    if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) return;
++    let url;
++    try { url = new URL(link.href, location.href); } catch (err) { return; }
++    if (url.origin !== location.origin) return;
++    if (url.pathname === location.pathname && url.search === location.search) return;
++    if (link.classList.contains('off') || link.getAttribute('aria-disabled') === 'true') return;
++    startRoute();
++    setTimeout(stopRoute, 6000);
++  }, true);
++  window.addEventListener('pageshow', stopRoute);
++
++  // Coloca um botao em estado de carregamento sem perder o rotulo original.
++  function busy(button, on, label) {
++    if (!button) return;
++    if (on) {
++      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
++      button.disabled = true;
++      button.setAttribute('aria-busy', 'true');
++      button.innerHTML = `<span class="spinner small" aria-hidden="true"></span><span>${label || 'Aguarde...'}</span>`;
++    } else {
++      button.disabled = false;
++      button.removeAttribute('aria-busy');
++      if (button.dataset.originalHtml) {
++        button.innerHTML = button.dataset.originalHtml;
++        delete button.dataset.originalHtml;
++      }
++    }
++  }
++
++
+   if (MINIMAL) {
+     document.body.insertAdjacentHTML('afterbegin', `
+       <header class="pdv-bar" id="pdv-bar">
+@@ -380,5 +428,5 @@ const Shell = (() => {
+   updateBack();
+   setupDialogs();
+ 
+-  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon };
++  return { drop, reset, setUser, setSupermarket, refreshCurrent, fillLogo, markClean, icon, busy, startRoute, stopRoute };
+ })();
+diff --git a/public/style.css b/public/style.css
+index 2505f6b..13ef7b8 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -252,3 +252,142 @@ input[type=file]{padding:8px}
+ .pay-data{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 14px}
+ .pay-data dt{color:var(--cinza)}
+ .pay-data dd{margin:0;text-align:right;overflow-wrap:anywhere}
++
++/* ============================================================
++   Etapa 7B - Identidade global do sistema (referencia: PDV)
++   Carregamento, esqueletos, secoes recolhiveis, leitor e ajustes
++   de consistencia para todas as telas do Supermercado Simulator.
++   ============================================================ */
++:root{--sombra:0 1px 2px rgba(12,40,29,.06),0 10px 28px rgba(12,40,29,.07);--r:8px}
++
++/* Entrada suave das telas */
++body.shell,body.shell-pdv{animation:page-in .16s ease-out}
++@keyframes page-in{from{opacity:.65}to{opacity:1}}
++@media (prefers-reduced-motion:reduce){body.shell,body.shell-pdv{animation:none}}
++
++/* Barra de progresso ao trocar de tela */
++.route-progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:60;overflow:hidden;background:transparent;pointer-events:none;opacity:0;transition:opacity .12s}
++.route-progress.is-active{opacity:1}
++.route-progress::after{content:"";position:absolute;top:0;left:-40%;width:40%;height:100%;background:linear-gradient(90deg,var(--verde),#e3a21a);animation:route-slide .9s ease-in-out infinite}
++@keyframes route-slide{to{left:100%}}
++@media (prefers-reduced-motion:reduce){.route-progress::after{animation-duration:2.4s}}
++
++/* Eyebrow (rotulo pequeno acima do titulo), igual ao PDV */
++.eyebrow,.pdv-eyebrow{margin:0 0 2px;font-size:.68rem;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--cinza)}
++
++/* Cartoes, paineis e tabelas com a mesma sombra e raio do PDV */
++.panel,.sm-card,.stat,.module,.table-wrap,.details-block,.pdv-panel{border-radius:12px}
++.panel,.sm-card,.stat,.module,.table-wrap,.details-block{box-shadow:var(--sombra)}
++.page-head{margin-bottom:18px;padding-bottom:10px}
++.page-head h1{margin-bottom:2px}
++.page-head .meta{margin-bottom:0}
++.section-title{font-size:1.05rem;letter-spacing:.01em;margin-bottom:12px}
++
++/* Botoes com estado de carregamento */
++button[aria-busy="true"],.btn[aria-busy="true"]{display:inline-flex;align-items:center;justify-content:center;gap:7px;opacity:.8;cursor:progress}
++button .spinner.small,.btn .spinner.small{width:14px;height:14px;border-width:2px}
++
++/* Carregamento global (mesmo cartao do PDV) */
++.loader-card{width:min(430px,100%);margin:clamp(24px,8vh,72px) auto;padding:28px 24px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--branco);border:1px solid var(--linha);border-radius:14px;box-shadow:var(--sombra)}
++.loader-card strong{font:700 1.05rem var(--titulo);color:var(--tinta)}
++.loader-card .meta{margin:0}
++.spinner{display:inline-block;width:26px;height:26px;flex:none;border-radius:50%;border:3px solid rgba(18,128,90,.18);border-top-color:var(--verde);animation:spin-global .75s linear infinite}
++.spinner.small{width:15px;height:15px;border-width:2px}
++@keyframes spin-global{to{transform:rotate(360deg)}}
++.skeleton{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,#e1eae4 25%,#f2f7f4 37%,#e1eae4 63%);background-size:400% 100%;animation:shimmer-global 1.3s ease infinite}
++@keyframes shimmer-global{0%{background-position:100% 0}100%{background-position:0 0}}
++.skeleton.sk-title{width:70%;height:13px}
++.skeleton.sk-sub{width:45%;height:11px}
++.skeleton-tr td{padding:13px 12px}
++.skeleton-tr .sk-title{width:80%}
++.skeleton-tr .sk-sub{width:55%}
++.table-wrap.is-loading{opacity:.45;pointer-events:none}
++.table-wrap[aria-busy="true"]{cursor:progress}
++.inline-loading{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;color:var(--cinza)}
++.loading-note{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:.85rem;color:var(--cinza)}
++@media (prefers-reduced-motion:reduce){.spinner{animation-duration:2s}.skeleton{animation:none}}
++
++/* Secoes recolhiveis */
++.details-block{background:var(--branco);border:1px solid var(--linha);padding:0 16px;margin:0 0 16px}
++.details-block>summary{cursor:pointer;padding:13px 0;font-weight:600;font-size:.9rem;color:var(--tinta);list-style-position:inside}
++.details-block>summary:hover{color:var(--verde-2)}
++.details-block[open]>summary{border-bottom:1px solid var(--linha);margin-bottom:14px}
++.details-block[open]{padding-bottom:14px}
++.details-block .row:last-child{margin-bottom:0}
++details.details-inline{border:1px dashed var(--linha);border-radius:10px;padding:10px 14px;margin:0 0 14px;background:var(--branco)}
++details.details-inline>summary{cursor:pointer;font-weight:600;font-size:.87rem;color:var(--tinta)}
++details.details-inline[open]>summary{margin-bottom:10px}
++
++/* Dialogos: rolagem interna e conforto em telas pequenas */
++.dialog{max-height:92dvh;overflow:auto;box-shadow:0 18px 50px rgba(6,18,13,.25)}
++.dialog h2{font-size:1.2rem}
++.dialog .subtitle{margin-bottom:14px}
++.dialog-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
++.row{margin-bottom:0}
++
++/* Selos e notas consistentes */
++.badge{white-space:nowrap}
++.note{border:1px solid #cfe3d6}
++.meta strong{color:var(--tinta)}
++
++/* Leitor de codigo de barras (dialogo) */
++.leitor-dialog{width:min(520px,calc(100vw - 24px))}
++.leitor-head{margin-bottom:12px}
++.leitor-camera-field{margin-bottom:12px}
++.leitor-camera-field select{margin-bottom:0}
++.leitor-stage{position:relative;width:100%;aspect-ratio:4/3;margin:0 0 12px;overflow:hidden;border-radius:12px;background:#0b1a13;border:1px solid var(--linha)}
++.leitor-stage video{width:100%;height:100%;object-fit:cover;display:block}
++.leitor-frame{position:absolute;left:10%;right:10%;top:28%;bottom:28%;border:2px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 9999px rgba(6,18,13,.35);pointer-events:none}
++.leitor-status{margin:0 0 10px;min-height:1.2em}
++.leitor-status.ok{color:var(--verde-2);font-weight:600}
++.leitor-status.erro{color:var(--perigo);font-weight:600}
++
++/* Barra de ferramentas e busca em telas do ERP */
++.toolbar{align-items:flex-end}
++.toolbar .filter{min-height:44px}
++.head-actions .btn,.head-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
++.head-actions .icon{width:16px;height:16px}
++
++/* Icones dos modulos do painel */
++.module-icon{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;background:var(--folha);color:var(--verde-2);margin-bottom:6px}
++.module-icon .icon{width:19px;height:19px}
++.module.soon .module-icon{background:var(--papel);color:var(--cinza)}
++.login-eyebrow{display:block;margin-bottom:10px;font:700 .72rem 'Public Sans',system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#a9cbbb}
++.login-brand .brand{display:flex;flex-direction:column}
++
++/* Ajustes de responsividade (computador, tablet e celular) */
++@media (max-width:900px){
++  .page{padding:20px clamp(12px,3vw,28px)}
++  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
++  .grid{gap:12px}
++}
++@media (max-width:640px){
++  .page{padding:16px 12px 28px}
++  .topbar{gap:8px;padding:10px 12px}
++  .page-head{flex-direction:column;align-items:flex-start}
++  .page-head .head-actions{width:100%}
++  .page-head .head-actions>.btn,.page-head .head-actions>button{flex:1 1 auto}
++  .stats{grid-template-columns:minmax(0,1fr)}
++  .modules{grid-template-columns:minmax(0,1fr)}
++  .toolbar{flex-direction:column;align-items:stretch}
++  .toolbar .search,.toolbar .filter{max-width:none;flex-basis:auto;width:100%}
++  .row{flex-direction:column;gap:0}
++  .row>.field{flex-basis:auto}
++  .dialog{width:calc(100vw - 16px);padding:18px 16px;border-radius:10px}
++  .dialog-actions{flex-wrap:wrap}
++  .dialog-actions button{flex:1 1 120px}
++  .table-wrap{border-radius:10px}
++  .pager{flex-wrap:wrap;gap:8px}
++  .loader-card{margin:24px auto;padding:24px 18px}
++  .pdv-panel-head .pdv-head-tools{width:100%}
++  .pdv-head-tools button{flex:1 1 auto}
++}
++
++/* Login: mesma identidade do sistema */
++body.login .login-brand{background:linear-gradient(160deg,var(--mata),#0a2c21);border-right:1px solid rgba(255,255,255,.06)}
++body.login .login-brand .brand{line-height:1.12}
++body.login .card{background:var(--branco);border:1px solid var(--linha);border-radius:14px;box-shadow:var(--sombra)}
++body.login .card .meta,body.login .card .subtitle{margin-bottom:16px}
++body.login .card button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px}
++body.login button[aria-busy="true"]{opacity:.85}
++
+diff --git a/public/supermercados.html b/public/supermercados.html
+index d94965f..89ea277 100644
+--- a/public/supermercados.html
++++ b/public/supermercados.html
+@@ -15,16 +15,21 @@
+   <main class="page wide">
+     <div class="page-head">
+       <div>
++        <p class="eyebrow">Partidas</p>
+         <h1>Seus supermercados</h1>
+         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
+       </div>
+       <div class="head-actions" id="admin" hidden>
+-        <button id="new-supermarket" type="button">Novo supermercado</button>
+-        <button id="new-user" class="ghost" type="button">Novo usuário</button>
++        <button id="new-supermarket" type="button" data-icon="plus">Novo supermercado</button>
++        <button id="new-user" class="ghost" type="button" data-icon="users">Novo usuário</button>
+       </div>
+     </div>
+ 
+-    <p id="loading" class="meta" role="status">Verificando sessão...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando supermercados...</strong>
++      <span class="meta">Conferindo sessão e partidas disponíveis.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+     <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+ 
+@@ -116,6 +121,7 @@
+   </dialog>
+ 
+   <script src="/shell.js"></script>
++  <script src="/bipe.js"></script>
+   <script src="/supermercados.js"></script>
+ </body>
+ </html>
+diff --git a/public/supermercados.js b/public/supermercados.js
+index a035e8b..54cd971 100644
+--- a/public/supermercados.js
++++ b/public/supermercados.js
+@@ -205,21 +205,18 @@ function buildCard(sm) {
+   if (user.role === 'global_admin') {
+     const tools = document.createElement('div');
+     tools.className = 'sm-tools';
++    const add = (label, cls, action) => {
++      const el = button(label, cls, () => action(el));
++      tools.append(el);
++      return el;
++    };
++    if (sm.status !== 'closed') add('Editar', 'ghost small', () => openForm(sm));
++    if (sm.status === 'pending') add('Iniciar', 'primary small', (el) => changeStatus(sm, 'active', el));
++    if (sm.status === 'active') add('Pausar', 'ghost small', (el) => changeStatus(sm, 'paused', el));
++    if (sm.status === 'paused') add('Reativar', 'ghost small', (el) => changeStatus(sm, 'active', el));
+     if (sm.status !== 'closed') {
+-      tools.append(button('Editar', 'ghost small', () => openForm(sm)));
+-    }
+-    if (sm.status === 'pending') {
+-      tools.append(button('Iniciar', 'primary small', () => changeStatus(sm, 'active')));
+-    }
+-    if (sm.status === 'active') {
+-      tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
+-    }
+-    if (sm.status === 'paused') {
+-      tools.append(button('Reativar', 'ghost small', () => changeStatus(sm, 'active')));
+-    }
+-    if (sm.status !== 'closed') {
+-      tools.append(button('Participantes', 'ghost small', () => openForm(sm)));
+-      tools.append(button('Encerrar', 'ghost small danger', () => closeSupermarket(sm)));
++      add('Participantes', 'ghost small', () => openForm(sm));
++      add('Encerrar', 'ghost small danger', (el) => closeSupermarket(sm, el));
+     }
+     actions.append(tools);
+   }
+@@ -288,14 +285,14 @@ async function runStart() {
+   user = session.user;
+   Shell.setUser(user);
+   admin.hidden = user.role !== 'global_admin';
+-  setState('authenticated');
+ 
+   try {
+     await loadAll();
++    setState('authenticated');
+     showNotice();
+   } catch (err) {
+     if (err.status === 401) return;
+-    showMessage(err.message || 'Sem conexão com o servidor.');
++    showCheckingError(err.message || 'Sem conexão com o servidor.');
+   }
+ }
+ 
+@@ -309,35 +306,38 @@ function start() {
+ 
+ async function enterSupermarket(sm, el) {
+   hideMessage();
+-  el.disabled = true;
++  Shell.busy(el, true, 'Entrando...');
+   try {
+     await api('/api/supermarkets/select', 'POST', { id: sm.id });
+     location.assign('/app.html');
+   } catch (err) {
++    Shell.busy(el, false);
+     showMessage(err.message);
+-    el.disabled = false;
+   }
+ }
+ 
+-async function changeStatus(sm, status) {
++async function changeStatus(sm, status, el) {
+   hideMessage();
++  if (el) Shell.busy(el, true, 'Aguarde...');
+   try {
+     await api('/api/supermarkets/status', 'POST', { id: sm.id, status });
+     await loadAll();
+     const done = { active: sm.status === 'pending' ? 'Partida iniciada.' : 'Partida reativada.',
+       paused: 'Partida pausada.', closed: 'Partida encerrada.' };
++    if (window.Bipe) Bipe.play('add');
+     showMessage(done[status] || 'Situação atualizada.', true);
+   } catch (err) {
++    if (el) Shell.busy(el, false);
+     showMessage(err.message);
+   }
+ }
+ 
+-async function closeSupermarket(sm) {
++async function closeSupermarket(sm, el) {
+   const ok = window.confirm(
+     `Encerrar a partida "${sm.name}"? Ela não pode ser reaberta depois.`
+   );
+   if (!ok) return;
+-  await changeStatus(sm, 'closed');
++  await changeStatus(sm, 'closed', el);
+ }
+ 
+ function fillForm(sm) {
+@@ -431,7 +431,7 @@ async function saveForm(event) {
+     return;
+   }
+ 
+-  formSave.disabled = true;
++  Shell.busy(formSave, true, 'Salvando...');
+   try {
+     const wasEditing = Boolean(editing);
+     let created = null;
+@@ -443,14 +443,16 @@ async function saveForm(event) {
+ 
+     dialog.close();
+     await loadAll();
++    if (window.Bipe) Bipe.play('add');
+     showMessage(wasEditing ? 'Supermercado atualizado.' : 'Supermercado criado. Adicione os participantes e inicie a partida.', true);
+ 
+     // Recem-criada: abre direto a lista de participantes.
+     if (created) await openForm(created);
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     formError(err.message);
+   } finally {
+-    formSave.disabled = false;
++    Shell.busy(formSave, false);
+   }
+ }
+ 
+@@ -475,7 +477,7 @@ document.getElementById('user-cancel').addEventListener('click', () => userDialo
+ userForm.addEventListener('submit', async (event) => {
+   event.preventDefault();
+   userMessage.hidden = true;
+-  userSave.disabled = true;
++  Shell.busy(userSave, true, 'Criando...');
+   try {
+     const data = await api('/api/users', 'POST', {
+       username: uUsername.value.trim(),
+@@ -483,12 +485,14 @@ userForm.addEventListener('submit', async (event) => {
+     });
+     userDialog.close();
+     userForm.reset();
++    if (window.Bipe) Bipe.play('add');
+     showMessage(`Usuário "${data.user.username}" criado.`, true);
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     userMessage.textContent = err.message;
+     userMessage.hidden = false;
+   } finally {
+-    userSave.disabled = false;
++    Shell.busy(userSave, false);
+   }
+ });
+ form.addEventListener('submit', saveForm);
+@@ -505,7 +509,7 @@ async function addMember() {
+     return;
+   }
+ 
+-  memberAdd.disabled = true;
++  Shell.busy(memberAdd, true, 'Adicionando...');
+   try {
+     await api('/api/supermarkets/members', 'POST', {
+       id: editing.id,
+@@ -514,11 +518,13 @@ async function addMember() {
+       role: memberRole.value
+     });
+     memberInput.value = '';
++    if (window.Bipe) Bipe.play('add');
+     await loadMembers(editing.id);
+   } catch (err) {
++    if (window.Bipe) Bipe.play('erro');
+     formError(err.message);
+   } finally {
+-    memberAdd.disabled = false;
++    Shell.busy(memberAdd, false);
+     memberInput.focus();
+   }
+ }
+diff --git a/public/usuarios.html b/public/usuarios.html
+index ae09b21..76d312c 100644
+--- a/public/usuarios.html
++++ b/public/usuarios.html
+@@ -15,14 +15,19 @@
+   <main class="page wide">
+     <div class="page-head">
+       <div>
++        <p class="eyebrow">Administração</p>
+         <h1>Usuários</h1>
+         <p class="meta">Contas de acesso e participação nas partidas. Somente o Administrador Global vê esta tela.</p>
+       </div>
+     </div>
+ 
+-    <p id="loading" class="meta" role="status">Verificando sessão...</p>
++    <div id="loading" class="loader-card" role="status" aria-live="polite">
++      <span class="spinner" aria-hidden="true"></span>
++      <strong>Carregando usuários...</strong>
++      <span class="meta">Conferindo sessão e contas cadastradas.</span>
++    </div>
+     <p id="message" class="message" role="alert" hidden></p>
+-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
++    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
+ 
+     <div id="content" hidden>
+       <div class="toolbar">
+@@ -31,10 +36,10 @@
+           <input id="search" type="search" maxlength="32" placeholder="Pesquisar por usuário"
+                  autocomplete="off" autocapitalize="none" spellcheck="false">
+         </div>
+-        <button id="new-user" class="primary" type="button">NOVO USUÁRIO</button>
++        <button id="new-user" class="primary" type="button" data-icon="plus">NOVO USUÁRIO</button>
+       </div>
+ 
+-      <div class="table-wrap">
++      <div class="table-wrap" id="table-wrap">
+         <table class="users-table">
+           <thead>
+             <tr>
+@@ -56,6 +61,7 @@
+ 
+   <dialog id="new-dialog" class="dialog">
+     <form id="new-form" novalidate>
++      <p class="eyebrow">Administração</p>
+       <h2>Novo usuário</h2>
+       <p class="subtitle">A conta nasce ativa. Depois de criar, você vincula o usuário às partidas.</p>
+ 
+@@ -69,12 +75,13 @@
+       <p id="new-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+         <button id="new-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+-        <button id="new-save" class="primary" type="submit">Criar</button>
++        <button id="new-save" class="primary" type="submit" data-icon="check">Criar</button>
+       </div>
+     </form>
+   </dialog>
+ 
+   <dialog id="edit-dialog" class="dialog">
++    <p class="eyebrow">Administração</p>
+     <h2 id="e-title">Editar usuário</h2>
+     <p class="subtitle" id="e-subtitle"></p>
+ 
+@@ -109,6 +116,7 @@
+ 
+   <dialog id="pass-dialog" class="dialog">
+     <form id="pass-form" novalidate>
++      <p class="eyebrow">Segurança</p>
+       <h2>Redefinir senha</h2>
+       <p class="subtitle" id="p-subtitle"></p>
+ 
+@@ -120,12 +128,13 @@
+       <p id="pass-message" class="message" role="alert" hidden></p>
+       <div class="dialog-actions">
+         <button id="pass-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
+-        <button id="pass-save" class="primary" type="submit">Redefinir</button>
++        <button id="pass-save" class="primary" type="submit" data-icon="check">Redefinir</button>
+       </div>
+     </form>
+   </dialog>
+ 
+   <script src="/shell.js"></script>
++  <script src="/bipe.js"></script>
+   <script src="/usuarios.js"></script>
+ </body>
+ </html>
+diff --git a/public/usuarios.js b/public/usuarios.js
+index b065a61..a84edc8 100644
+--- a/public/usuarios.js
++++ b/public/usuarios.js
+@@ -14,6 +14,21 @@ const emptyBox = $('empty');
+ const limitedBox = $('limited');
+ const search = $('search');
+ 
++// Apoio local de carregamento da tabela (esta tela nao carrega common.js).
++function setTableBusy(wrap, on) {
++  if (!wrap) return;
++  wrap.classList.toggle('is-loading', Boolean(on));
++  if (on) wrap.setAttribute('aria-busy', 'true');
++  else wrap.removeAttribute('aria-busy');
++}
++
++function skeletonRows(tbody, columns, rows = 5) {
++  if (!tbody) return;
++  const cells = Array.from({ length: columns }, (_, index) =>
++    `<td><span class="skeleton ${index === 0 ? 'sk-title' : 'sk-sub'}"></span></td>`).join('');
++  tbody.innerHTML = Array.from({ length: rows }, () => `<tr class="skeleton-tr">${cells}</tr>`).join('');
++}
++
+ const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+ const MEMBER_ROLE_LABEL = { admin: 'Administrador', player: 'Jogador' };
+ const STATUS_LABEL = { active: 'Ativo', blocked: 'Bloqueado' };
+@@ -183,9 +198,18 @@ function render() {
+   emptyBox.hidden = users.length > 0;
+ }
+ 
++let userRequest = 0;
+ async function loadUsers() {
+   const q = search.value.trim();
+-  const data = await api(`/api/users${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET');
++  const current = ++userRequest;
++  setTableBusy($('table-wrap'), true);
++  let data;
++  try {
++    data = await api(`/api/users${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET');
++  } finally {
++    if (current === userRequest) setTableBusy($('table-wrap'), false);
++  }
++  if (current !== userRequest) return;
+   users = data.users || [];
+   limitedBox.hidden = !data.limited;
+   render();
+@@ -230,7 +254,7 @@ $('new-cancel').addEventListener('click', () => newDialog.close());
+ newForm.addEventListener('submit', async (event) => {
+   event.preventDefault();
+   setBox(newMessage, '');
+-  newSave.disabled = true;
++  Shell.busy(newSave, true, 'Criando...');
+   try {
+     const data = await api('/api/users', 'POST', {
+       action: 'create',
+@@ -241,13 +265,17 @@ newForm.addEventListener('submit', async (event) => {
+     newForm.reset();
+     search.value = '';
+     try { sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
++    if (window.Bipe) Bipe.play('add');
+     await loadUsers();
+     showMessage(`Usuário "${data.user.username}" criado. Vincule-o às partidas.`, true);
+     openEdit(data.user.id);
+   } catch (err) {
+-    if (err.status !== 401) setBox(newMessage, err.message);
++    if (err.status !== 401) {
++      if (window.Bipe) Bipe.play('erro');
++      setBox(newMessage, err.message);
++    }
+   } finally {
+-    newSave.disabled = false;
++    Shell.busy(newSave, false);
+   }
+ });
+ 
+@@ -408,7 +436,7 @@ editForm.addEventListener('submit', async (event) => {
+     return;
+   }
+ 
+-  eSave.disabled = true;
++  Shell.busy(eSave, true, 'Salvando...');
+   setBox(editMessage, '');
+   try {
+     await api('/api/users', 'POST', { action: 'update', id: user.id, username });
+@@ -423,7 +451,7 @@ editForm.addEventListener('submit', async (event) => {
+   } catch (err) {
+     if (err.status !== 401) setBox(editMessage, err.message);
+   } finally {
+-    eSave.disabled = false;
++    Shell.busy(eSave, false);
+   }
+ });
+ 
+@@ -463,7 +491,7 @@ passForm.addEventListener('submit', async (event) => {
+   if (!user) return;
+ 
+   setBox(passMessage, '');
+-  passSave.disabled = true;
++  Shell.busy(passSave, true, 'Salvando...');
+   try {
+     await api('/api/users', 'POST', {
+       action: 'reset_password',
+@@ -476,7 +504,7 @@ passForm.addEventListener('submit', async (event) => {
+   } catch (err) {
+     if (err.status !== 401) setBox(passMessage, err.message);
+   } finally {
+-    passSave.disabled = false;
++    Shell.busy(passSave, false);
+   }
+ });
+ 
+@@ -545,11 +573,11 @@ async function runStart() {
+     return;
+   }
+ 
++  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
++  skeletonRows(rows, 6, 6);
+   loading.hidden = true;
+   content.hidden = false;
+ 
+-  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
+-
+   try {
+     await loadUsers();
+   } catch (err) {

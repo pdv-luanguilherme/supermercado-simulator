@@ -15,16 +15,21 @@
   <main class="page wide">
     <div class="page-head">
       <div>
+        <p class="eyebrow">Partidas</p>
         <h1>Seus supermercados</h1>
         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
       </div>
       <div class="head-actions" id="admin" hidden>
-        <button id="new-supermarket" type="button">Novo supermercado</button>
-        <button id="new-user" class="ghost" type="button">Novo usuário</button>
+        <button id="new-supermarket" type="button" data-icon="plus">Novo supermercado</button>
+        <button id="new-user" class="ghost" type="button" data-icon="users">Novo usuário</button>
       </div>
     </div>
 
-    <p id="loading" class="meta" role="status">Verificando sessão...</p>
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando supermercados...</strong>
+      <span class="meta">Conferindo sessão e partidas disponíveis.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
     <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
 
@@ -116,6 +121,7 @@
   </dialog>
 
   <script src="/shell.js"></script>
+  <script src="/bipe.js"></script>
   <script src="/supermercados.js"></script>
 </body>
 </html>

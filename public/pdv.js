@@ -21,6 +21,7 @@ let busy = false; // uma alteracao do carrinho por vez
 let searchRequest = 0;
 let timer = null;
 let searched = false;
+let lastRead = { code: '', at: 0 };
 
 function element(tag, text, className) {
   const el = document.createElement(tag);
@@ -223,12 +224,15 @@ async function add(product) {
   const step = product.fractional ? Math.min(1, free) : (free >= 1 ? 1 : 0);
   if (step <= 0) {
     cartMessage(`Não há mais estoque disponível de ${product.name}.`);
+    if (window.Bipe) Bipe.play('erro');
     return false;
   }
   const next = current
     ? items().map((item) => (item.id === product.id ? { id: item.id, quantity: round(current + step) } : item))
     : [...items(), { id: product.id, quantity: step }];
-  return change(product.id, next);
+  const ok = await change(product.id, next);
+  if (ok && window.Bipe) Bipe.play('add');
+  return ok;
 }
 
 // Quantidade digitada: aceita virgula; recusa o que o estoque nao cobre.
@@ -334,7 +338,10 @@ function renderFound() {
   }));
   const empty = $('found-empty');
   if (!searched) {
-    empty.hidden = true;
+    empty.hidden = false;
+    empty.textContent = $('q').value.trim()
+      ? 'Pressione Enter ou clique em Buscar para pesquisar.'
+      : 'Pesquise pelo nome ou leia um código de barras.';
     return;
   }
   if (found.length) {
@@ -376,17 +383,61 @@ $('q').addEventListener('input', () => {
   timer = setTimeout(() => search().catch(showError), 300);
 });
 
+// Codigo reconhecido (leitor fisico ou camera): busca, mostra o produto e adiciona.
+async function scan(raw) {
+  const code = String(raw || '').trim();
+  if (!code || busy) return;
+  const now = Date.now();
+  if (lastRead.code === code && now - lastRead.at < 1500) return;
+  lastRead = { code, at: now };
+  if ($('pdv-sale').hidden) {
+    showSale(true);
+    writeSale();
+    renderCart();
+  }
+  $('q').value = code;
+  try {
+    const data = await search();
+    if (!data) return;
+    if (data.exactId) {
+      const product = data.products.find((p) => p.id === data.exactId);
+      if (window.Bipe) Bipe.play('ok');
+      if (product && await add(product)) {
+        cartMessage(`Código lido: ${product.name} adicionado ao carrinho.`, true);
+      } else if (window.Bipe) {
+        Bipe.play('erro');
+      }
+    } else {
+      if (window.Bipe) Bipe.play('erro');
+      cartMessage(`Código "${code}" não encontrado neste supermercado.`);
+    }
+  } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
+    showError(err);
+  }
+  $('q').focus();
+  $('q').select();
+}
+
 // Enter (ou leitor de codigo de barras): codigo exato vai direto ao carrinho.
 $('search-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy) return;
+  const text = $('q').value.trim();
+  if (!text) { $('q').focus(); return; }
   try {
     const data = await search();
-    if (!data || !data.exactId) return;
-    const product = data.products.find((p) => p.id === data.exactId);
-    if (product && await add(product)) {
-      $('q').value = '';
-      await search();
+    if (!data) return;
+    if (data.exactId) {
+      const product = data.products.find((p) => p.id === data.exactId);
+      if (window.Bipe) Bipe.play('ok');
+      if (product && await add(product)) {
+        cartMessage(`Produto adicionado: ${product.name}.`, true);
+      } else if (window.Bipe) {
+        Bipe.play('erro');
+      }
+    } else if (!data.products.length && window.Bipe) {
+      Bipe.play('erro');
     }
   } catch (err) {
     showError(err);
@@ -405,16 +456,19 @@ function showSale(open) {
 async function refresh() {
   if ($('pdv-sale').hidden || busy) return;
   await sync(items());
-  await search().catch(showError);
+  if (searched) await search().catch(showError);
 }
 
-$('start').addEventListener('click', async () => {
+$('start').addEventListener('click', () => {
   showSale(true);
   writeSale();
   renderCart();
+  renderFound();
   $('q').focus();
-  await search().catch(showError);
 });
+
+$('reader-toggle').addEventListener('click', () => Leitor.openCamera());
+Leitor.configure({ onCode: (code) => scan(code) });
 
 function pay() {
   if (busy || $('pdv-sale').hidden || $('pay').disabled) return;
@@ -458,12 +512,15 @@ const start = () => openStorePage(async (sm) => {
 
   const saved = readSale();
   showSale(Boolean(saved));
-  if (!saved) return;
+  if (!saved) {
+    renderFound();
+    return;
+  }
   // Mantem o que estava salvo mesmo se a conferencia falhar agora.
   lines = saved.map((item) => ({ ...item, name: 'Conferindo...', subtotal: 0, unit: '' }));
   renderCart();
   if (!await sync(saved, { skeleton: true })) throw new Error('Não foi possível conferir o carrinho.');
-  await search();
+  renderFound();
 });
 $('retry').addEventListener('click', start);
 start();

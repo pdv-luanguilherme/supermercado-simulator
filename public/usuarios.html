@@ -15,14 +15,19 @@
   <main class="page wide">
     <div class="page-head">
       <div>
+        <p class="eyebrow">Administração</p>
         <h1>Usuários</h1>
         <p class="meta">Contas de acesso e participação nas partidas. Somente o Administrador Global vê esta tela.</p>
       </div>
     </div>
 
-    <p id="loading" class="meta" role="status">Verificando sessão...</p>
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando usuários...</strong>
+      <span class="meta">Conferindo sessão e contas cadastradas.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
 
     <div id="content" hidden>
       <div class="toolbar">
@@ -31,10 +36,10 @@
           <input id="search" type="search" maxlength="32" placeholder="Pesquisar por usuário"
                  autocomplete="off" autocapitalize="none" spellcheck="false">
         </div>
-        <button id="new-user" class="primary" type="button">NOVO USUÁRIO</button>
+        <button id="new-user" class="primary" type="button" data-icon="plus">NOVO USUÁRIO</button>
       </div>
 
-      <div class="table-wrap">
+      <div class="table-wrap" id="table-wrap">
         <table class="users-table">
           <thead>
             <tr>
@@ -56,6 +61,7 @@
 
   <dialog id="new-dialog" class="dialog">
     <form id="new-form" novalidate>
+      <p class="eyebrow">Administração</p>
       <h2>Novo usuário</h2>
       <p class="subtitle">A conta nasce ativa. Depois de criar, você vincula o usuário às partidas.</p>
 
@@ -69,12 +75,13 @@
       <p id="new-message" class="message" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="new-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
-        <button id="new-save" class="primary" type="submit">Criar</button>
+        <button id="new-save" class="primary" type="submit" data-icon="check">Criar</button>
       </div>
     </form>
   </dialog>
 
   <dialog id="edit-dialog" class="dialog">
+    <p class="eyebrow">Administração</p>
     <h2 id="e-title">Editar usuário</h2>
     <p class="subtitle" id="e-subtitle"></p>
 
@@ -109,6 +116,7 @@
 
   <dialog id="pass-dialog" class="dialog">
     <form id="pass-form" novalidate>
+      <p class="eyebrow">Segurança</p>
       <h2>Redefinir senha</h2>
       <p class="subtitle" id="p-subtitle"></p>
 
@@ -120,12 +128,13 @@
       <p id="pass-message" class="message" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="pass-cancel" data-dismiss class="ghost" type="button">Cancelar</button>
-        <button id="pass-save" class="primary" type="submit">Redefinir</button>
+        <button id="pass-save" class="primary" type="submit" data-icon="check">Redefinir</button>
       </div>
     </form>
   </dialog>
 
   <script src="/shell.js"></script>
+  <script src="/bipe.js"></script>
   <script src="/usuarios.js"></script>
 </body>
 </html>

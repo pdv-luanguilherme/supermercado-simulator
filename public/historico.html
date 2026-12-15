@@ -13,21 +13,34 @@
 </head>
 <body class="shell">
   <main class="page">
-    <p id="loading" class="meta" role="status">Carregando...</p>
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando histórico...</strong>
+      <span class="meta">Conferindo sessão, supermercado e movimentações.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
     <div id="content" hidden>
       <div class="page-head">
-        <div><h1>Histórico de estoque</h1><p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p></div>
+        <div>
+          <p class="eyebrow">Estoque</p>
+          <h1>Histórico de estoque</h1>
+          <p class="meta">Movimentações não podem ser editadas nem excluídas. Para corrigir, faça um novo ajuste.</p>
+        </div>
       </div>
       <div class="row">
         <div class="field"><label for="h-search">Buscar produto</label><input id="h-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
         <div class="field"><label for="h-product">Produto</label><select id="h-product"></select></div>
-        <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
-        <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
-        <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
       </div>
-      <div class="table-wrap"><table class="users-table">
+      <details class="details-inline">
+        <summary>Mais filtros (tipo e período)</summary>
+        <div class="row">
+          <div class="field"><label for="h-type">Tipo</label><select id="h-type"><option value="">Todos</option><option value="entry">Entrada</option><option value="exit">Saída</option><option value="adjustment">Ajuste</option></select></div>
+          <div class="field"><label for="h-from">De</label><input id="h-from" type="date"></div>
+          <div class="field"><label for="h-to">Até</label><input id="h-to" type="date"></div>
+        </div>
+      </details>
+      <div class="table-wrap" id="table-wrap"><table class="users-table">
         <thead><tr><th>Data e hora</th><th>Produto</th><th>Tipo</th><th class="num">Quantidade</th><th class="num">Saldo anterior</th><th class="num">Saldo posterior</th><th>Motivo ou observação</th><th>Usuário</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>

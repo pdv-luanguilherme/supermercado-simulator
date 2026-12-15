@@ -39,7 +39,8 @@
           <p class="pdv-shortcuts">
             <span><kbd>F2</kbd> Pagar</span>
             <span><kbd>F3</kbd> Buscar</span>
-            <span>Leitor de código adiciona direto</span>
+            <span>Leitor físico USB/Bluetooth ativo</span>
+            <span>Câmera do aparelho no botão Leitor</span>
           </p>
         </div>
       </section>
@@ -51,11 +52,15 @@
               <h2 id="search-title">Produtos</h2>
               <p id="found-note" class="meta" role="status"></p>
             </div>
+            <div class="pdv-head-tools">
+              <button id="reader-toggle" class="ghost small" type="button" data-icon="camera"
+                      title="Ler código de barras com a câmera">Leitor</button>
+            </div>
           </header>
           <form id="search-form" role="search" class="pdv-search">
             <div class="pdv-search-field">
               <span class="pdv-search-icon" data-icon="search" aria-hidden="true"></span>
-              <input id="q" type="search" maxlength="80" autocomplete="off"
+              <input id="q" type="search" maxlength="80" autocomplete="off" data-barcode-input="true"
                      aria-label="Pesquisar por nome ou código de barras"
                      placeholder="Nome ou código de barras">
             </div>
@@ -120,6 +125,8 @@
 
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
+  <script src="/bipe.js"></script>
+  <script src="/leitor.js"></script>
   <script src="/pdv.js"></script>
 </body>
 </html>

@@ -13,14 +13,21 @@
 </head>
 <body class="shell">
   <main class="page">
-      <p id="loading" class="meta" role="status">Verificando sessão...</p>
+      <div id="loading" class="loader-card" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <strong>Carregando painel...</strong>
+        <span class="meta">Conferindo sessão e supermercado atual.</span>
+      </div>
       <p id="message" class="message" role="alert" hidden></p>
       <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
 
       <div id="content" hidden>
         <div class="page-head">
-          <h1>Painel</h1>
-          <p class="meta">Visão geral da partida.</p>
+          <div>
+            <p class="eyebrow">Visão geral</p>
+            <h1>Painel</h1>
+            <p class="meta">Visão geral da partida.</p>
+          </div>
         </div>
 
         <section class="panel partida" id="panel">
@@ -55,13 +62,41 @@
 
         <h2 class="section-title">Módulos</h2>
         <section class="modules" aria-label="Módulos do supermercado">
-          <a class="module" href="/pdv.html"><h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Abrir</span></a>
-          <a class="module" href="/produtos.html"><h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span></a>
-          <a class="module" href="/estoque.html"><h3>Estoque</h3><p>Saldos e situação dos produtos.</p><span class="tag">Abrir</span></a>
-          <article class="module soon"><h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span></article>
-          <article class="module soon"><h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span></article>
-          <article class="module soon"><h3>Relatórios</h3><p>Vendas e desempenho da partida.</p><span class="tag">Em breve</span></article>
+          <a class="module" href="/pdv.html">
+            <span class="module-icon" data-icon="cart" aria-hidden="true"></span>
+            <h3>PDV</h3><p>Frente de caixa e vendas.</p><span class="tag">Abrir</span>
+          </a>
+          <a class="module" href="/produtos.html">
+            <span class="module-icon" data-icon="box" aria-hidden="true"></span>
+            <h3>Produtos</h3><p>Cadastro, preços e categorias.</p><span class="tag">Abrir</span>
+          </a>
+          <a class="module" href="/estoque.html">
+            <span class="module-icon" data-icon="refresh" aria-hidden="true"></span>
+            <h3>Estoque</h3><p>Saldos, movimentações e situação dos produtos.</p><span class="tag">Abrir</span>
+          </a>
+          <a class="module" href="/comprovantes.html">
+            <span class="module-icon" data-icon="receipt" aria-hidden="true"></span>
+            <h3>Comprovantes</h3><p>Histórico de vendas, impressão e PDF.</p><span class="tag">Abrir</span>
+          </a>
         </section>
+
+        <details class="details-block" style="margin-top:16px">
+          <summary>Módulos em breve</summary>
+          <section class="modules" aria-label="Módulos em breve">
+            <article class="module soon">
+              <span class="module-icon" data-icon="store" aria-hidden="true"></span>
+              <h3>Compras</h3><p>Fornecedores e pedidos.</p><span class="tag">Em breve</span>
+            </article>
+            <article class="module soon">
+              <span class="module-icon" data-icon="wallet" aria-hidden="true"></span>
+              <h3>Financeiro</h3><p>Caixa, contas e movimentações simuladas.</p><span class="tag">Em breve</span>
+            </article>
+            <article class="module soon">
+              <span class="module-icon" data-icon="history" aria-hidden="true"></span>
+              <h3>Relatórios</h3><p>Vendas e desempenho da partida.</p><span class="tag">Em breve</span>
+            </article>
+          </section>
+        </details>
       </div>
     </main>
 

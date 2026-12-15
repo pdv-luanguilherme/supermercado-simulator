@@ -13,17 +13,25 @@
 </head>
 <body class="shell">
   <main class="page">
-    <p id="loading" class="meta" role="status">Carregando...</p>
+    <div id="loading" class="loader-card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Carregando estoque...</strong>
+      <span class="meta">Conferindo sessão, supermercado e saldos.</span>
+    </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
     <div id="content" hidden>
       <div class="page-head">
-        <div><h1>Estoque</h1><p class="meta">Saldos dos produtos deste supermercado.</p></div>
+        <div>
+          <p class="eyebrow">Operação</p>
+          <h1>Estoque</h1>
+          <p class="meta">Saldos dos produtos deste supermercado.</p>
+        </div>
         <div class="head-actions">
-          <button type="button" data-move="entry">Entrada</button>
-          <button type="button" data-move="exit">Saída</button>
-          <button type="button" data-move="adjustment">Ajuste</button>
-          <a class="btn" href="/historico.html">Histórico</a>
+          <button type="button" data-move="entry" data-icon="plus">Entrada</button>
+          <button type="button" data-move="exit" data-icon="minus">Saída</button>
+          <button type="button" data-move="adjustment" data-icon="refresh">Ajuste</button>
+          <a class="btn" href="/historico.html" data-icon="history">Histórico</a>
         </div>
       </div>
       <section class="stats" aria-label="Resumo do estoque">
@@ -33,11 +41,15 @@
         <article class="stat"><span class="stat-label">Sem estoque</span><strong id="s-out">-</strong></article>
         <article class="stat"><span class="stat-label">Valor estimado (custo)</span><strong id="s-value">-</strong></article>
       </section>
-      <p id="note" class="meta"></p>
+      <details class="details-inline">
+        <summary>Sobre os totais</summary>
+        <p id="note" class="meta" style="margin:0"></p>
+      </details>
       <div class="toolbar">
-        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" placeholder="Nome ou código de barras"></div>
+        <div class="search"><input id="q" type="search" maxlength="80" aria-label="Pesquisar produto" data-barcode-input="true" placeholder="Nome ou código de barras"></div>
+        <button id="reader" class="ghost" type="button" data-icon="camera" title="Ler código de barras com a câmera">Leitor</button>
       </div>
-      <div class="table-wrap"><table class="users-table">
+      <div class="table-wrap" id="table-wrap"><table class="users-table">
         <thead><tr><th>Produto</th><th>Código de barras</th><th>Categoria</th><th class="num">Quantidade atual</th><th class="num">Estoque mínimo</th><th class="num">Preço de custo</th><th>Situação</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>
@@ -47,9 +59,13 @@
   </main>
   <dialog id="m-dialog" class="dialog">
     <form id="m-form" novalidate>
+      <p class="eyebrow">Movimentação</p>
       <h2 id="m-title">Movimentação</h2>
       <div class="field"><label for="m-search">Buscar produto</label><input id="m-search" type="search" maxlength="80" autocomplete="off" placeholder="Nome ou código de barras"></div>
       <div class="field"><label for="m-product">Produto *</label><select id="m-product"></select></div>
+      <div class="head-actions" style="margin:-6px 0 14px">
+        <button type="button" id="m-reader" class="ghost small" data-icon="camera">Ler código</button>
+      </div>
       <p id="m-balance" class="meta" role="status"></p>
       <div class="field"><label for="m-quantity" id="m-quantity-label">Quantidade *</label><input id="m-quantity" inputmode="decimal" autocomplete="off"></div>
       <p id="m-difference" class="meta" role="status"></p>
@@ -60,12 +76,14 @@
       <p id="m-message" class="message" role="alert" hidden></p>
       <div class="dialog-actions">
         <button class="ghost" type="button" id="m-cancel" data-dismiss>Fechar</button>
-        <button type="submit" id="m-save">Registrar</button>
+        <button type="submit" id="m-save" data-icon="check">Registrar</button>
       </div>
     </form>
   </dialog>
   <script src="/shell.js"></script>
   <script src="/common.js"></script>
+  <script src="/bipe.js"></script>
+  <script src="/leitor.js"></script>
   <script src="/estoque.js"></script>
   <script src="/seletor-produto.js"></script>
   <script src="/movimentar.js"></script>

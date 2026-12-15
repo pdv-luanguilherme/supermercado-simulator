@@ -192,6 +192,7 @@ function showDone(sale) {
   $('view-receipt').href = `/comprovante.html?venda=${encodeURIComponent(sale.number)}`;
   loadReceipt(sale.number);
   $('done-title').focus();
+  if (window.Bipe) Bipe.play('add');
 }
 
 // Tela travada enquanto nao se sabe se a venda enviada foi registrada.

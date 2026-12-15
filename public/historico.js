@@ -50,7 +50,13 @@ async function load() {
 
   const params = new URLSearchParams({ supermarketId: store.id, view: 'history', page,
     product: $('h-product').value, type: $('h-type').value, from: day(from, 0), to: day(to, 1) });
-  const data = await api(`/api/stock?${params}`);
+  setTableBusy($('table-wrap'), true);
+  let data;
+  try {
+    data = await api(`/api/stock?${params}`);
+  } finally {
+    if (current === request) setTableBusy($('table-wrap'), false);
+  }
   if (current !== request) return;
 
   const last = Math.max(1, Math.ceil(data.total / data.pageSize));

@@ -29,5 +29,9 @@ function productPicker(search, select, { all, first }) {
     timer = setTimeout(() => load().catch((err) => showMessage(err.message)), 300);
   });
 
-  return { load, selected: () => found.get(select.value) || null };
+  return {
+    load,
+    selected: () => found.get(select.value) || null,
+    byBarcode: (code) => [...found.values()].find((p) => p.barcode === code) || null
+  };
 }

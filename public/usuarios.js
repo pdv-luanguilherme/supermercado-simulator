@@ -14,6 +14,21 @@ const emptyBox = $('empty');
 const limitedBox = $('limited');
 const search = $('search');
 
+// Apoio local de carregamento da tabela (esta tela nao carrega common.js).
+function setTableBusy(wrap, on) {
+  if (!wrap) return;
+  wrap.classList.toggle('is-loading', Boolean(on));
+  if (on) wrap.setAttribute('aria-busy', 'true');
+  else wrap.removeAttribute('aria-busy');
+}
+
+function skeletonRows(tbody, columns, rows = 5) {
+  if (!tbody) return;
+  const cells = Array.from({ length: columns }, (_, index) =>
+    `<td><span class="skeleton ${index === 0 ? 'sk-title' : 'sk-sub'}"></span></td>`).join('');
+  tbody.innerHTML = Array.from({ length: rows }, () => `<tr class="skeleton-tr">${cells}</tr>`).join('');
+}
+
 const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
 const MEMBER_ROLE_LABEL = { admin: 'Administrador', player: 'Jogador' };
 const STATUS_LABEL = { active: 'Ativo', blocked: 'Bloqueado' };
@@ -183,9 +198,18 @@ function render() {
   emptyBox.hidden = users.length > 0;
 }
 
+let userRequest = 0;
 async function loadUsers() {
   const q = search.value.trim();
-  const data = await api(`/api/users${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET');
+  const current = ++userRequest;
+  setTableBusy($('table-wrap'), true);
+  let data;
+  try {
+    data = await api(`/api/users${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET');
+  } finally {
+    if (current === userRequest) setTableBusy($('table-wrap'), false);
+  }
+  if (current !== userRequest) return;
   users = data.users || [];
   limitedBox.hidden = !data.limited;
   render();
@@ -230,7 +254,7 @@ $('new-cancel').addEventListener('click', () => newDialog.close());
 newForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   setBox(newMessage, '');
-  newSave.disabled = true;
+  Shell.busy(newSave, true, 'Criando...');
   try {
     const data = await api('/api/users', 'POST', {
       action: 'create',
@@ -241,13 +265,17 @@ newForm.addEventListener('submit', async (event) => {
     newForm.reset();
     search.value = '';
     try { sessionStorage.removeItem('sms.usersSearch'); } catch (err) { /* opcional */ }
+    if (window.Bipe) Bipe.play('add');
     await loadUsers();
     showMessage(`Usuário "${data.user.username}" criado. Vincule-o às partidas.`, true);
     openEdit(data.user.id);
   } catch (err) {
-    if (err.status !== 401) setBox(newMessage, err.message);
+    if (err.status !== 401) {
+      if (window.Bipe) Bipe.play('erro');
+      setBox(newMessage, err.message);
+    }
   } finally {
-    newSave.disabled = false;
+    Shell.busy(newSave, false);
   }
 });
 
@@ -408,7 +436,7 @@ editForm.addEventListener('submit', async (event) => {
     return;
   }
 
-  eSave.disabled = true;
+  Shell.busy(eSave, true, 'Salvando...');
   setBox(editMessage, '');
   try {
     await api('/api/users', 'POST', { action: 'update', id: user.id, username });
@@ -423,7 +451,7 @@ editForm.addEventListener('submit', async (event) => {
   } catch (err) {
     if (err.status !== 401) setBox(editMessage, err.message);
   } finally {
-    eSave.disabled = false;
+    Shell.busy(eSave, false);
   }
 });
 
@@ -463,7 +491,7 @@ passForm.addEventListener('submit', async (event) => {
   if (!user) return;
 
   setBox(passMessage, '');
-  passSave.disabled = true;
+  Shell.busy(passSave, true, 'Salvando...');
   try {
     await api('/api/users', 'POST', {
       action: 'reset_password',
@@ -476,7 +504,7 @@ passForm.addEventListener('submit', async (event) => {
   } catch (err) {
     if (err.status !== 401) setBox(passMessage, err.message);
   } finally {
-    passSave.disabled = false;
+    Shell.busy(passSave, false);
   }
 });
 
@@ -545,10 +573,10 @@ async function runStart() {
     return;
   }
 
+  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
+  skeletonRows(rows, 6, 6);
   loading.hidden = true;
   content.hidden = false;
-
-  try { search.value = sessionStorage.getItem('sms.usersSearch') || ''; } catch (err) { /* opcional */ }
 
   try {
     await loadUsers();

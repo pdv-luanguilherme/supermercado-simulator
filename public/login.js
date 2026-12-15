@@ -60,7 +60,8 @@ form.addEventListener('submit', async (event) => {
 
   submitting = true;
   submit.disabled = true;
-  submit.textContent = 'Entrando...';
+  submit.setAttribute('aria-busy', 'true');
+  submit.innerHTML = '<span class="spinner small" aria-hidden="true"></span><span>Entrando...</span>';
 
   try {
     const res = await fetch('/api/auth/login', {
@@ -86,6 +87,7 @@ form.addEventListener('submit', async (event) => {
     show('Sem conexão com o servidor.');
   } finally {
     submit.disabled = false;
+    submit.removeAttribute('aria-busy');
     submit.textContent = 'Entrar';
   }
 });

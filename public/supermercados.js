@@ -205,21 +205,18 @@ function buildCard(sm) {
   if (user.role === 'global_admin') {
     const tools = document.createElement('div');
     tools.className = 'sm-tools';
+    const add = (label, cls, action) => {
+      const el = button(label, cls, () => action(el));
+      tools.append(el);
+      return el;
+    };
+    if (sm.status !== 'closed') add('Editar', 'ghost small', () => openForm(sm));
+    if (sm.status === 'pending') add('Iniciar', 'primary small', (el) => changeStatus(sm, 'active', el));
+    if (sm.status === 'active') add('Pausar', 'ghost small', (el) => changeStatus(sm, 'paused', el));
+    if (sm.status === 'paused') add('Reativar', 'ghost small', (el) => changeStatus(sm, 'active', el));
     if (sm.status !== 'closed') {
-      tools.append(button('Editar', 'ghost small', () => openForm(sm)));
-    }
-    if (sm.status === 'pending') {
-      tools.append(button('Iniciar', 'primary small', () => changeStatus(sm, 'active')));
-    }
-    if (sm.status === 'active') {
-      tools.append(button('Pausar', 'ghost small', () => changeStatus(sm, 'paused')));
-    }
-    if (sm.status === 'paused') {
-      tools.append(button('Reativar', 'ghost small', () => changeStatus(sm, 'active')));
-    }
-    if (sm.status !== 'closed') {
-      tools.append(button('Participantes', 'ghost small', () => openForm(sm)));
-      tools.append(button('Encerrar', 'ghost small danger', () => closeSupermarket(sm)));
+      add('Participantes', 'ghost small', () => openForm(sm));
+      add('Encerrar', 'ghost small danger', (el) => closeSupermarket(sm, el));
     }
     actions.append(tools);
   }
@@ -288,14 +285,14 @@ async function runStart() {
   user = session.user;
   Shell.setUser(user);
   admin.hidden = user.role !== 'global_admin';
-  setState('authenticated');
 
   try {
     await loadAll();
+    setState('authenticated');
     showNotice();
   } catch (err) {
     if (err.status === 401) return;
-    showMessage(err.message || 'Sem conexão com o servidor.');
+    showCheckingError(err.message || 'Sem conexão com o servidor.');
   }
 }
 
@@ -309,35 +306,38 @@ function start() {
 
 async function enterSupermarket(sm, el) {
   hideMessage();
-  el.disabled = true;
+  Shell.busy(el, true, 'Entrando...');
   try {
     await api('/api/supermarkets/select', 'POST', { id: sm.id });
     location.assign('/app.html');
   } catch (err) {
+    Shell.busy(el, false);
     showMessage(err.message);
-    el.disabled = false;
   }
 }
 
-async function changeStatus(sm, status) {
+async function changeStatus(sm, status, el) {
   hideMessage();
+  if (el) Shell.busy(el, true, 'Aguarde...');
   try {
     await api('/api/supermarkets/status', 'POST', { id: sm.id, status });
     await loadAll();
     const done = { active: sm.status === 'pending' ? 'Partida iniciada.' : 'Partida reativada.',
       paused: 'Partida pausada.', closed: 'Partida encerrada.' };
+    if (window.Bipe) Bipe.play('add');
     showMessage(done[status] || 'Situação atualizada.', true);
   } catch (err) {
+    if (el) Shell.busy(el, false);
     showMessage(err.message);
   }
 }
 
-async function closeSupermarket(sm) {
+async function closeSupermarket(sm, el) {
   const ok = window.confirm(
     `Encerrar a partida "${sm.name}"? Ela não pode ser reaberta depois.`
   );
   if (!ok) return;
-  await changeStatus(sm, 'closed');
+  await changeStatus(sm, 'closed', el);
 }
 
 function fillForm(sm) {
@@ -431,7 +431,7 @@ async function saveForm(event) {
     return;
   }
 
-  formSave.disabled = true;
+  Shell.busy(formSave, true, 'Salvando...');
   try {
     const wasEditing = Boolean(editing);
     let created = null;
@@ -443,14 +443,16 @@ async function saveForm(event) {
 
     dialog.close();
     await loadAll();
+    if (window.Bipe) Bipe.play('add');
     showMessage(wasEditing ? 'Supermercado atualizado.' : 'Supermercado criado. Adicione os participantes e inicie a partida.', true);
 
     // Recem-criada: abre direto a lista de participantes.
     if (created) await openForm(created);
   } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
     formError(err.message);
   } finally {
-    formSave.disabled = false;
+    Shell.busy(formSave, false);
   }
 }
 
@@ -475,7 +477,7 @@ document.getElementById('user-cancel').addEventListener('click', () => userDialo
 userForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   userMessage.hidden = true;
-  userSave.disabled = true;
+  Shell.busy(userSave, true, 'Criando...');
   try {
     const data = await api('/api/users', 'POST', {
       username: uUsername.value.trim(),
@@ -483,12 +485,14 @@ userForm.addEventListener('submit', async (event) => {
     });
     userDialog.close();
     userForm.reset();
+    if (window.Bipe) Bipe.play('add');
     showMessage(`Usuário "${data.user.username}" criado.`, true);
   } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
     userMessage.textContent = err.message;
     userMessage.hidden = false;
   } finally {
-    userSave.disabled = false;
+    Shell.busy(userSave, false);
   }
 });
 form.addEventListener('submit', saveForm);
@@ -505,7 +509,7 @@ async function addMember() {
     return;
   }
 
-  memberAdd.disabled = true;
+  Shell.busy(memberAdd, true, 'Adicionando...');
   try {
     await api('/api/supermarkets/members', 'POST', {
       id: editing.id,
@@ -514,11 +518,13 @@ async function addMember() {
       role: memberRole.value
     });
     memberInput.value = '';
+    if (window.Bipe) Bipe.play('add');
     await loadMembers(editing.id);
   } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
     formError(err.message);
   } finally {
-    memberAdd.disabled = false;
+    Shell.busy(memberAdd, false);
     memberInput.focus();
   }
 }

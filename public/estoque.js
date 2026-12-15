@@ -45,8 +45,14 @@ function showSummary(s) {
 async function load() {
   const current = ++request;
   const params = new URLSearchParams({ supermarketId: store.id, q: $('q').value, page });
-  const data = await api(`/api/stock?${params}`);
-  if (current !== request) return;
+  setTableBusy($('table-wrap'), true);
+  let data;
+  try {
+    data = await api(`/api/stock?${params}`);
+  } finally {
+    if (current === request) setTableBusy($('table-wrap'), false);
+  }
+  if (current !== request) return null;
 
   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
   if (page > last) { page = last; return load(); }
@@ -60,6 +66,33 @@ async function load() {
   $('count').textContent = `${data.total} produto(s) - página ${page} de ${last}`;
   $('prev').disabled = page <= 1;
   $('next').disabled = page >= last;
+  return data;
+}
+
+// Leitura por leitor fisico ou camera fora do dialogo de movimentacao.
+let lastRead = { code: '', at: 0 };
+async function scanEstoque(raw) {
+  const code = String(raw || '').trim();
+  if (!code) return;
+  const now = Date.now();
+  if (lastRead.code === code && now - lastRead.at < 1500) return;
+  lastRead = { code, at: now };
+  $('q').value = code;
+  page = 1;
+  try {
+    const data = await load();
+    if (!data) return;
+    if (data.total) {
+      if (window.Bipe) Bipe.play('ok');
+      showMessage(data.total === 1 ? `Produto encontrado: ${data.products[0].name}.` : `${data.total} produtos encontrados para o código lido.`, true);
+    } else {
+      if (window.Bipe) Bipe.play('erro');
+      showMessage(`Nenhum produto com o código "${code}".`);
+    }
+  } catch (err) {
+    if (window.Bipe) Bipe.play('erro');
+    showMessage(err.message);
+  }
 }
 
 function reload() {
