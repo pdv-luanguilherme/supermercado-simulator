@@ -15,19 +15,19 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const ROUTES = {
-  '/api/auth/login': './api/auth/login.js',
-  '/api/auth/logout': './api/auth/logout.js',
-  '/api/auth/me': './api/auth/me.js',
+  '/api/auth/login': './api/auth/[action].js',
+  '/api/auth/logout': './api/auth/[action].js',
+  '/api/auth/me': './api/auth/[action].js',
   '/api/users': './api/users.js',
   '/api/products': './api/products.js',
   '/api/receipts': './api/receipts.js',
   '/api/stock': './api/stock.js',
   '/api/supermarkets': './api/supermarkets/index.js',
-  '/api/supermarkets/save': './api/supermarkets/save.js',
-  '/api/supermarkets/status': './api/supermarkets/status.js',
-  '/api/supermarkets/members': './api/supermarkets/members.js',
-  '/api/supermarkets/select': './api/supermarkets/select.js',
-  '/api/supermarkets/current': './api/supermarkets/current.js'
+  '/api/supermarkets/save': './api/supermarkets/[action].js',
+  '/api/supermarkets/status': './api/supermarkets/[action].js',
+  '/api/supermarkets/members': './api/supermarkets/[action].js',
+  '/api/supermarkets/select': './api/supermarkets/[action].js',
+  '/api/supermarkets/current': './api/supermarkets/[action].js'
 };
 
 const TYPES = {

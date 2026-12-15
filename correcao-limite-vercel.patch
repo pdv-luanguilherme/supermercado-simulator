@@ -1,0 +1,1158 @@
+diff --git a/api/auth/[action].js b/api/auth/[action].js
+new file mode 100644
+index 0000000..d4a5b5c
+--- /dev/null
++++ b/api/auth/[action].js
+@@ -0,0 +1,16 @@
++'use strict';
++
++// Uma unica funcao serverless para autenticacao:
++// POST /api/auth/login
++// POST /api/auth/logout
++// GET  /api/auth/me
++// A acao vem do caminho. Mantem os mesmos caminhos, metodos e respostas.
++
++const { actionRouter } = require('../../lib/action-router');
++const routes = require('../../lib/auth-routes');
++
++module.exports = actionRouter({
++  login: routes.login,
++  logout: routes.logout,
++  me: routes.me
++});
+diff --git a/api/auth/logout.js b/api/auth/logout.js
+deleted file mode 100644
+index e183d7a..0000000
+--- a/api/auth/logout.js
++++ /dev/null
+@@ -1,19 +0,0 @@
+-'use strict';
+-
+-// POST /api/auth/logout
+-
+-const { json, onlyMethod } = require('../../lib/http');
+-const { revokeSession, clearSessionCookie } = require('../../lib/auth');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'POST')) return;
+-
+-  try {
+-    await revokeSession(req);
+-  } catch (err) {
+-    console.error('[logout]', err.message);
+-  }
+-
+-  clearSessionCookie(res, req);
+-  return json(res, 200, { ok: true });
+-};
+diff --git a/api/auth/me.js b/api/auth/me.js
+deleted file mode 100644
+index 93ff512..0000000
+--- a/api/auth/me.js
++++ /dev/null
+@@ -1,33 +0,0 @@
+-'use strict';
+-
+-// GET /api/auth/me  -> usuario da sessao atual
+-// Rota privada de referencia. Toda API privada futura usa getSessionUser.
+-//
+-// Resposta 401 traz o motivo (no_cookie, not_found, expired, ...) para
+-// diagnostico. O motivo nao expoe token, cookie nem chave.
+-
+-const { json, onlyMethod } = require('../../lib/http');
+-const { getSession } = require('../../lib/auth');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'GET')) return;
+-
+-  const hasCookie = Boolean(req.headers.cookie);
+-
+-  try {
+-    const { user, reason } = await getSession(req);
+-
+-    if (!user) {
+-      console.log(`[me] 401 cookie=${hasCookie ? 'sim' : 'nao'} motivo=${reason}`);
+-      res.setHeader('Cache-Control', 'no-store');
+-      return json(res, 401, { error: 'Nao autenticado.', reason });
+-    }
+-
+-    console.log(`[me] 200 cookie=sim usuario=${user.username}`);
+-    res.setHeader('Cache-Control', 'no-store');
+-    return json(res, 200, { user });
+-  } catch (err) {
+-    console.error(`[me] 500 cookie=${hasCookie ? 'sim' : 'nao'} erro=${err.message}`);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/api/supermarkets/[action].js b/api/supermarkets/[action].js
+new file mode 100644
+index 0000000..c6f3f50
+--- /dev/null
++++ b/api/supermarkets/[action].js
+@@ -0,0 +1,22 @@
++'use strict';
++
++// Uma unica funcao serverless para as acoes de partidas:
++// POST /api/supermarkets/save
++// POST /api/supermarkets/status
++// GET  /api/supermarkets/members
++// POST /api/supermarkets/members
++// POST /api/supermarkets/select
++// GET  /api/supermarkets/current
++// GET/POST /api/supermarkets fica em api/supermarkets/index.js.
++// A acao vem do caminho. Mantem os mesmos caminhos, metodos e respostas.
++
++const { actionRouter } = require('../../lib/action-router');
++const routes = require('../../lib/supermarket-routes');
++
++module.exports = actionRouter({
++  save: routes.save,
++  status: routes.status,
++  members: routes.members,
++  select: routes.select,
++  current: routes.current
++});
+diff --git a/api/supermarkets/current.js b/api/supermarkets/current.js
+deleted file mode 100644
+index 40ba2ca..0000000
+--- a/api/supermarkets/current.js
++++ /dev/null
+@@ -1,36 +0,0 @@
+-'use strict';
+-
+-// GET /api/supermarkets/current -> partida escolhida na sessao (ou null)
+-// Se o usuario perdeu o acesso ou a partida nao esta ativa, a escolha e limpa
+-// e a resposta traz o motivo (no_access, pending, paused, closed, missing).
+-
+-const { json, onlyMethod } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const {
+-  clearSelectedCookie,
+-  publicView,
+-  resolveCurrent,
+-  selectedId
+-} = require('../../lib/supermarkets');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'GET')) return;
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-
+-    const { supermarket, role, reason } = await resolveCurrent(req, user);
+-
+-    if (!supermarket) {
+-      // Havia escolha, mas ela nao vale mais: limpa e diz o motivo.
+-      if (selectedId(req)) clearSelectedCookie(res, req);
+-      return json(res, 200, { supermarket: null, reason });
+-    }
+-
+-    return json(res, 200, { supermarket: publicView(supermarket, role) });
+-  } catch (err) {
+-    console.error('[supermarkets/current]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/api/supermarkets/index.js b/api/supermarkets/index.js
+index e5d25a8..be73ced 100644
+--- a/api/supermarkets/index.js
++++ b/api/supermarkets/index.js
+@@ -2,71 +2,8 @@
+ 
+ // GET  /api/supermarkets  -> partidas que o usuario pode ver
+ // POST /api/supermarkets  -> cria uma partida (somente global_admin)
++// As demais acoes de partidas ficam em api/supermarkets/[action].js.
+ 
+-const { db } = require('../../lib/db');
+-const { json, readJson } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const {
+-  FIELDS,
+-  listSupermarkets,
+-  publicView,
+-  validateFields
+-} = require('../../lib/supermarkets');
++const routes = require('../../lib/supermarket-routes');
+ 
+-module.exports = async function handler(req, res) {
+-  if (req.method !== 'GET' && req.method !== 'POST') {
+-    res.setHeader('Allow', 'GET, POST');
+-    return json(res, 405, { error: 'Metodo nao permitido.' });
+-  }
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-
+-    if (req.method === 'GET') {
+-      return json(res, 200, { supermarkets: await listSupermarkets(user) });
+-    }
+-
+-    if (user.role !== 'global_admin') {
+-      return json(res, 403, { error: 'Somente o Administrador Global pode criar supermercados.' });
+-    }
+-
+-    let body;
+-    try {
+-      body = await readJson(req);
+-    } catch (err) {
+-      return json(res, 400, { error: 'Dados invalidos.' });
+-    }
+-
+-    const check = validateFields(body);
+-    if (check.error) return json(res, 400, { error: check.error });
+-
+-    const { data, error } = await db()
+-      .from('supermarkets')
+-      .insert({ ...check.value, status: 'pending', created_by: user.id })
+-      .select(FIELDS)
+-      .single();
+-
+-    if (error) {
+-      if (error.code === '23505') {
+-        return json(res, 409, { error: 'Ja existe um supermercado com esse identificador.' });
+-      }
+-      throw new Error(`criar supermercado: ${error.message}`);
+-    }
+-
+-    // Quem cria tambem participa. O global_admin ja ve tudo pelo papel,
+-    // mas o vinculo mantem a partida na lista dele se o papel mudar.
+-    await db()
+-      .from('supermarket_members')
+-      .upsert(
+-        { supermarket_id: data.id, user_id: user.id, role: 'admin' },
+-        { onConflict: 'supermarket_id,user_id', ignoreDuplicates: true }
+-      )
+-      .then(() => {}, () => {});
+-
+-    return json(res, 201, { supermarket: publicView(data, 'admin') });
+-  } catch (err) {
+-    console.error('[supermarkets]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
++module.exports = routes.index;
+diff --git a/api/supermarkets/members.js b/api/supermarkets/members.js
+deleted file mode 100644
+index 8877a28..0000000
+--- a/api/supermarkets/members.js
++++ /dev/null
+@@ -1,137 +0,0 @@
+-'use strict';
+-
+-// GET  /api/supermarkets/members?id=UUID  -> participantes da partida
+-// POST /api/supermarkets/members  { id, action: 'add' | 'remove' | 'set_role', username, role }
+-// role: 'player' (padrao) ou 'admin'. 'set_role' muda o papel de quem ja participa.
+-// O papel 'admin' vale so dentro da partida: nao da privilegio global.
+-// Partida encerrada nao muda.
+-// Somente global_admin. Sem vinculo o usuario nao entra na partida.
+-
+-const { db } = require('../../lib/db');
+-const { json, readJson } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const { loadSupermarket } = require('../../lib/supermarkets');
+-
+-async function findUser(username) {
+-  const { data, error } = await db()
+-    .from('users')
+-    .select('id, username')
+-    .eq('username', username)
+-    .maybeSingle();
+-
+-  if (error) throw new Error(`ler usuario: ${error.message}`);
+-  return data || null;
+-}
+-
+-module.exports = async function handler(req, res) {
+-  if (req.method !== 'GET' && req.method !== 'POST') {
+-    res.setHeader('Allow', 'GET, POST');
+-    return json(res, 405, { error: 'Metodo nao permitido.' });
+-  }
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-    if (user.role !== 'global_admin') {
+-      return json(res, 403, { error: 'Somente o Administrador Global cuida dos participantes.' });
+-    }
+-
+-    if (req.method === 'GET') {
+-      const url = new URL(req.url, 'http://localhost');
+-      const supermarket = await loadSupermarket(url.searchParams.get('id'));
+-      if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+-
+-      const { data, error } = await db()
+-        .from('supermarket_members')
+-        .select('role, created_at, user:users(id, username, role)')
+-        .eq('supermarket_id', supermarket.id);
+-
+-      if (error) throw new Error(`listar participantes: ${error.message}`);
+-
+-      const members = (data || [])
+-        .filter((row) => row.user)
+-        .map((row) => ({
+-          id: row.user.id,
+-          username: row.user.username,
+-          accountRole: row.user.role,
+-          role: row.role
+-        }))
+-        .sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+-
+-      return json(res, 200, { members });
+-    }
+-
+-    let body;
+-    try {
+-      body = await readJson(req);
+-    } catch (err) {
+-      return json(res, 400, { error: 'Dados invalidos.' });
+-    }
+-
+-    const supermarket = await loadSupermarket(body.id);
+-    if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+-
+-    if (supermarket.status === 'closed') {
+-      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser alterada.' });
+-    }
+-
+-    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+-    if (!username) return json(res, 400, { error: 'Informe o usuario.' });
+-
+-    const target = await findUser(username);
+-    if (!target) {
+-      return json(res, 404, {
+-        error: `Nao existe conta com o usuario "${username.slice(0, 32)}". Use o nome digitado no login.`
+-      });
+-    }
+-
+-    if (body.action === 'remove') {
+-      const { error } = await db()
+-        .from('supermarket_members')
+-        .delete()
+-        .eq('supermarket_id', supermarket.id)
+-        .eq('user_id', target.id);
+-
+-      if (error) throw new Error(`remover participante: ${error.message}`);
+-      return json(res, 200, { ok: true });
+-    }
+-
+-    if (body.action === 'set_role') {
+-      if (body.role !== 'admin' && body.role !== 'player') {
+-        return json(res, 400, { error: 'Papel invalido.' });
+-      }
+-
+-      const { data, error } = await db()
+-        .from('supermarket_members')
+-        .update({ role: body.role })
+-        .eq('supermarket_id', supermarket.id)
+-        .eq('user_id', target.id)
+-        .select('role')
+-        .maybeSingle();
+-
+-      if (error) throw new Error(`mudar papel: ${error.message}`);
+-      if (!data) return json(res, 404, { error: 'O usuario nao participa desta partida.' });
+-      return json(res, 200, { ok: true });
+-    }
+-
+-    if (body.action !== 'add') return json(res, 400, { error: 'Acao invalida.' });
+-
+-    const role = body.role === undefined ? 'player' : body.role;
+-    if (role !== 'admin' && role !== 'player') return json(res, 400, { error: 'Papel invalido.' });
+-
+-    const { error } = await db()
+-      .from('supermarket_members')
+-      .insert({ supermarket_id: supermarket.id, user_id: target.id, role });
+-
+-    // 23505: a chave (supermarket_id, user_id) ja existe.
+-    if (error && error.code === '23505') {
+-      return json(res, 409, { error: `O usuario "${target.username}" ja participa desta partida.` });
+-    }
+-
+-    if (error) throw new Error(`adicionar participante: ${error.message}`);
+-    return json(res, 200, { ok: true });
+-  } catch (err) {
+-    console.error('[supermarkets/members]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/api/supermarkets/save.js b/api/supermarkets/save.js
+deleted file mode 100644
+index 38ecbf9..0000000
+--- a/api/supermarkets/save.js
++++ /dev/null
+@@ -1,61 +0,0 @@
+-'use strict';
+-
+-// POST /api/supermarkets/save  { id, name, slug, ... } -> edita (global_admin)
+-
+-const { db } = require('../../lib/db');
+-const { json, onlyMethod, readJson } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const {
+-  FIELDS,
+-  loadSupermarket,
+-  publicView,
+-  validateFields
+-} = require('../../lib/supermarkets');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'POST')) return;
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-    if (user.role !== 'global_admin') {
+-      return json(res, 403, { error: 'Somente o Administrador Global pode editar supermercados.' });
+-    }
+-
+-    let body;
+-    try {
+-      body = await readJson(req);
+-    } catch (err) {
+-      return json(res, 400, { error: 'Dados invalidos.' });
+-    }
+-
+-    const current = await loadSupermarket(body.id);
+-    if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+-
+-    if (current.status === 'closed') {
+-      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser editada.' });
+-    }
+-
+-    const check = validateFields(body);
+-    if (check.error) return json(res, 400, { error: check.error });
+-
+-    const { data, error } = await db()
+-      .from('supermarkets')
+-      .update(check.value)
+-      .eq('id', current.id)
+-      .select(FIELDS)
+-      .single();
+-
+-    if (error) {
+-      if (error.code === '23505') {
+-        return json(res, 409, { error: 'Ja existe um supermercado com esse identificador.' });
+-      }
+-      throw new Error(`editar supermercado: ${error.message}`);
+-    }
+-
+-    return json(res, 200, { supermarket: publicView(data, 'admin') });
+-  } catch (err) {
+-    console.error('[supermarkets/save]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/api/supermarkets/select.js b/api/supermarkets/select.js
+deleted file mode 100644
+index fd2f2db..0000000
+--- a/api/supermarkets/select.js
++++ /dev/null
+@@ -1,50 +0,0 @@
+-'use strict';
+-
+-// POST /api/supermarkets/select  { id } -> entra na partida
+-// O vinculo do usuario com a partida e conferido aqui, no servidor.
+-
+-const { json, onlyMethod, readJson } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const {
+-  accessRole,
+-  loadSupermarket,
+-  publicView,
+-  setSelectedCookie
+-} = require('../../lib/supermarkets');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'POST')) return;
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-
+-    let body;
+-    try {
+-      body = await readJson(req);
+-    } catch (err) {
+-      return json(res, 400, { error: 'Dados invalidos.' });
+-    }
+-
+-    const supermarket = await loadSupermarket(body.id);
+-    if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+-
+-    const role = await accessRole(user, supermarket.id);
+-    if (!role) return json(res, 403, { error: 'Voce nao tem acesso a esta partida.' });
+-
+-    if (supermarket.status !== 'active') {
+-      const reasons = {
+-        pending: 'Esta partida ainda nao foi iniciada.',
+-        paused: 'Esta partida esta pausada.',
+-        closed: 'Esta partida foi encerrada.'
+-      };
+-      return json(res, 403, { error: reasons[supermarket.status] || 'Esta partida nao esta ativa.' });
+-    }
+-
+-    setSelectedCookie(res, req, supermarket.id);
+-    return json(res, 200, { supermarket: publicView(supermarket, role) });
+-  } catch (err) {
+-    console.error('[supermarkets/select]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/api/supermarkets/status.js b/api/supermarkets/status.js
+deleted file mode 100644
+index 571ae37..0000000
+--- a/api/supermarkets/status.js
++++ /dev/null
+@@ -1,83 +0,0 @@
+-'use strict';
+-
+-// POST /api/supermarkets/status  { id, status } -> inicia, pausa, reativa ou encerra
+-// Somente global_admin.
+-//
+-// Transicoes permitidas:
+-//   pending -> active (iniciar)      pending -> closed (encerrar)
+-//   active  -> paused (pausar)       active  -> closed (encerrar)
+-//   paused  -> active (reativar)     paused  -> closed (encerrar)
+-//   closed  -> nada (nao reabre)
+-
+-const { db } = require('../../lib/db');
+-const { json, onlyMethod, readJson } = require('../../lib/http');
+-const { getSessionUser } = require('../../lib/auth');
+-const {
+-  FIELDS,
+-  STATUSES,
+-  canTransition,
+-  loadSupermarket,
+-  publicView
+-} = require('../../lib/supermarkets');
+-
+-module.exports = async function handler(req, res) {
+-  if (!onlyMethod(req, res, 'POST')) return;
+-
+-  try {
+-    const user = await getSessionUser(req);
+-    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
+-    if (user.role !== 'global_admin') {
+-      return json(res, 403, { error: 'Somente o Administrador Global pode mudar a situacao.' });
+-    }
+-
+-    let body;
+-    try {
+-      body = await readJson(req);
+-    } catch (err) {
+-      return json(res, 400, { error: 'Dados invalidos.' });
+-    }
+-
+-    const status = typeof body.status === 'string' ? body.status.trim() : '';
+-    if (!STATUSES.includes(status)) return json(res, 400, { error: 'Situacao invalida.' });
+-
+-    const current = await loadSupermarket(body.id);
+-    if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
+-
+-    if (current.status === 'closed') {
+-      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser reaberta.' });
+-    }
+-    if (current.status === status) {
+-      return json(res, 409, { error: 'A partida ja esta nessa situacao.' });
+-    }
+-    if (!canTransition(current.status, status)) {
+-      return json(res, 409, { error: 'Mudanca de situacao nao permitida para esta partida.' });
+-    }
+-
+-    const now = new Date().toISOString();
+-    const changes = {
+-      status,
+-      paused_at: status === 'paused' ? now : null,
+-      closed_at: status === 'closed' ? now : current.closed_at
+-    };
+-    if (status === 'active' && !current.started_at) changes.started_at = now;
+-
+-    // O filtro por status evita corrida: so muda se ninguem mudou antes.
+-    const { data, error } = await db()
+-      .from('supermarkets')
+-      .update(changes)
+-      .eq('id', current.id)
+-      .eq('status', current.status)
+-      .select(FIELDS)
+-      .maybeSingle();
+-
+-    if (error) throw new Error(`mudar situacao: ${error.message}`);
+-    if (!data) {
+-      return json(res, 409, { error: 'A situacao mudou enquanto voce agia. Atualize a lista.' });
+-    }
+-
+-    return json(res, 200, { supermarket: publicView(data, 'admin') });
+-  } catch (err) {
+-    console.error('[supermarkets/status]', err.message);
+-    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+-  }
+-};
+diff --git a/lib/action-router.js b/lib/action-router.js
+new file mode 100644
+index 0000000..fdca3f5
+--- /dev/null
++++ b/lib/action-router.js
+@@ -0,0 +1,40 @@
++'use strict';
++
++// Roteador por acao para as funcoes com rota dinamica da Vercel.
++// A acao pode vir do caminho original (/api/auth/login) ou do parametro
++// da rota dinamica ([action]). Todas as acoes do grupo rodam em uma unica
++// funcao serverless, para respeitar o limite do plano gratuito da Vercel.
++
++const { json } = require('./http');
++
++function actionOf(req, actions) {
++  let pathname = '/';
++  try {
++    pathname = new URL(req.url || '/', 'http://local').pathname;
++  } catch (err) {
++    pathname = String(req.url || '/').split('?')[0];
++  }
++
++  const parts = pathname.split('/').filter(Boolean);
++  for (let i = parts.length - 1; i >= 0; i -= 1) {
++    if (actions.includes(parts[i])) return parts[i];
++  }
++
++  const query = req.query && typeof req.query === 'object' ? req.query : {};
++  for (const value of [query.action, query.slug, query.id]) {
++    if (typeof value === 'string' && actions.includes(value)) return value;
++  }
++  return '';
++}
++
++function actionRouter(routes) {
++  const actions = Object.keys(routes);
++
++  return async function handler(req, res) {
++    const action = actionOf(req, actions);
++    if (!action) return json(res, 404, { error: 'Rota nao encontrada.' });
++    return routes[action](req, res);
++  };
++}
++
++module.exports = { actionRouter };
+diff --git a/api/auth/login.js b/lib/auth-routes.js
+similarity index 53%
+rename from api/auth/login.js
+rename to lib/auth-routes.js
+index 19a5e5f..81fb316 100644
+--- a/api/auth/login.js
++++ b/lib/auth-routes.js
+@@ -1,15 +1,30 @@
+ 'use strict';
+ 
+-// POST /api/auth/login  { username, password }
++// Acoes de autenticacao atendidas por api/auth/[action].js.
++// Os caminhos HTTP continuam os mesmos:
++// POST /api/auth/login   { username, password }
++// POST /api/auth/logout
++// GET  /api/auth/me      -> usuario da sessao atual
++//
++// A rota /api/auth/me e privada de referencia. Toda API privada usa
++// getSessionUser. A resposta 401 traz o motivo (no_cookie, not_found,
++// expired, ...) para diagnostico, sem expor token, cookie nem chave.
+ 
+ const bcrypt = require('bcryptjs');
+-const { db } = require('../../lib/db');
+-const { json, onlyMethod, readJson } = require('../../lib/http');
+-const { DUMMY_HASH, createSession, setSessionCookie } = require('../../lib/auth');
++const { db } = require('./db');
++const { json, onlyMethod, readJson } = require('./http');
++const {
++  DUMMY_HASH,
++  clearSessionCookie,
++  createSession,
++  getSession,
++  revokeSession,
++  setSessionCookie
++} = require('./auth');
+ 
+ const INVALID = 'Usuario ou senha invalidos.';
+ 
+-module.exports = async function handler(req, res) {
++async function login(req, res) {
+   if (!onlyMethod(req, res, 'POST')) return;
+ 
+   let body;
+@@ -67,4 +82,42 @@ module.exports = async function handler(req, res) {
+     console.error('[login]', err.message);
+     return json(res, 500, { error: 'Falha interna. Tente de novo.' });
+   }
+-};
++}
++
++async function logout(req, res) {
++  if (!onlyMethod(req, res, 'POST')) return;
++
++  try {
++    await revokeSession(req);
++  } catch (err) {
++    console.error('[logout]', err.message);
++  }
++
++  clearSessionCookie(res, req);
++  return json(res, 200, { ok: true });
++}
++
++async function me(req, res) {
++  if (!onlyMethod(req, res, 'GET')) return;
++
++  const hasCookie = Boolean(req.headers.cookie);
++
++  try {
++    const { user, reason } = await getSession(req);
++
++    if (!user) {
++      console.log(`[me] 401 cookie=${hasCookie ? 'sim' : 'nao'} motivo=${reason}`);
++      res.setHeader('Cache-Control', 'no-store');
++      return json(res, 401, { error: 'Nao autenticado.', reason });
++    }
++
++    console.log(`[me] 200 cookie=sim usuario=${user.username}`);
++    res.setHeader('Cache-Control', 'no-store');
++    return json(res, 200, { user });
++  } catch (err) {
++    console.error(`[me] 500 cookie=${hasCookie ? 'sim' : 'nao'} erro=${err.message}`);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++module.exports = { login, logout, me };
+diff --git a/lib/supermarket-routes.js b/lib/supermarket-routes.js
+new file mode 100644
+index 0000000..6ab31d0
+--- /dev/null
++++ b/lib/supermarket-routes.js
+@@ -0,0 +1,384 @@
++'use strict';
++
++// Acoes de partidas (supermercados) atendidas por api/supermarkets/index.js
++// (GET/POST /api/supermarkets) e api/supermarkets/[action].js.
++// Os caminhos HTTP continuam os mesmos:
++// GET  /api/supermarkets           -> partidas que o usuario pode ver
++// POST /api/supermarkets           -> cria uma partida (somente global_admin)
++// POST /api/supermarkets/save      { id, name, slug, ... } -> edita (global_admin)
++// POST /api/supermarkets/status    { id, status } -> inicia, pausa, reativa ou encerra
++// GET  /api/supermarkets/members?id=UUID -> participantes da partida
++// POST /api/supermarkets/members   { id, action: 'add' | 'remove' | 'set_role', username, role }
++// POST /api/supermarkets/select    { id } -> entra na partida
++// GET  /api/supermarkets/current   -> partida escolhida na sessao (ou null)
++
++const { db } = require('./db');
++const { json, onlyMethod, readJson } = require('./http');
++const { getSessionUser } = require('./auth');
++const {
++  FIELDS,
++  STATUSES,
++  accessRole,
++  canTransition,
++  clearSelectedCookie,
++  listSupermarkets,
++  loadSupermarket,
++  publicView,
++  resolveCurrent,
++  selectedId,
++  setSelectedCookie,
++  validateFields
++} = require('./supermarkets');
++
++async function index(req, res) {
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Metodo nao permitido.' });
++  }
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++
++    if (req.method === 'GET') {
++      return json(res, 200, { supermarkets: await listSupermarkets(user) });
++    }
++
++    if (user.role !== 'global_admin') {
++      return json(res, 403, { error: 'Somente o Administrador Global pode criar supermercados.' });
++    }
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const check = validateFields(body);
++    if (check.error) return json(res, 400, { error: check.error });
++
++    const { data, error } = await db()
++      .from('supermarkets')
++      .insert({ ...check.value, status: 'pending', created_by: user.id })
++      .select(FIELDS)
++      .single();
++
++    if (error) {
++      if (error.code === '23505') {
++        return json(res, 409, { error: 'Ja existe um supermercado com esse identificador.' });
++      }
++      throw new Error(`criar supermercado: ${error.message}`);
++    }
++
++    // Quem cria tambem participa. O global_admin ja ve tudo pelo papel,
++    // mas o vinculo mantem a partida na lista dele se o papel mudar.
++    await db()
++      .from('supermarket_members')
++      .upsert(
++        { supermarket_id: data.id, user_id: user.id, role: 'admin' },
++        { onConflict: 'supermarket_id,user_id', ignoreDuplicates: true }
++      )
++      .then(() => {}, () => {});
++
++    return json(res, 201, { supermarket: publicView(data, 'admin') });
++  } catch (err) {
++    console.error('[supermarkets]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++async function save(req, res) {
++  if (!onlyMethod(req, res, 'POST')) return;
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++    if (user.role !== 'global_admin') {
++      return json(res, 403, { error: 'Somente o Administrador Global pode editar supermercados.' });
++    }
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const current = await loadSupermarket(body.id);
++    if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
++
++    if (current.status === 'closed') {
++      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser editada.' });
++    }
++
++    const check = validateFields(body);
++    if (check.error) return json(res, 400, { error: check.error });
++
++    const { data, error } = await db()
++      .from('supermarkets')
++      .update(check.value)
++      .eq('id', current.id)
++      .select(FIELDS)
++      .single();
++
++    if (error) {
++      if (error.code === '23505') {
++        return json(res, 409, { error: 'Ja existe um supermercado com esse identificador.' });
++      }
++      throw new Error(`editar supermercado: ${error.message}`);
++    }
++
++    return json(res, 200, { supermarket: publicView(data, 'admin') });
++  } catch (err) {
++    console.error('[supermarkets/save]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++async function status(req, res) {
++  if (!onlyMethod(req, res, 'POST')) return;
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++    if (user.role !== 'global_admin') {
++      return json(res, 403, { error: 'Somente o Administrador Global pode mudar a situacao.' });
++    }
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const next = typeof body.status === 'string' ? body.status.trim() : '';
++    if (!STATUSES.includes(next)) return json(res, 400, { error: 'Situacao invalida.' });
++
++    const current = await loadSupermarket(body.id);
++    if (!current) return json(res, 404, { error: 'Supermercado nao encontrado.' });
++
++    if (current.status === 'closed') {
++      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser reaberta.' });
++    }
++    if (current.status === next) {
++      return json(res, 409, { error: 'A partida ja esta nessa situacao.' });
++    }
++    if (!canTransition(current.status, next)) {
++      return json(res, 409, { error: 'Mudanca de situacao nao permitida para esta partida.' });
++    }
++
++    const now = new Date().toISOString();
++    const changes = {
++      status: next,
++      paused_at: next === 'paused' ? now : null,
++      closed_at: next === 'closed' ? now : current.closed_at
++    };
++    if (next === 'active' && !current.started_at) changes.started_at = now;
++
++    // O filtro por status evita corrida: so muda se ninguem mudou antes.
++    const { data, error } = await db()
++      .from('supermarkets')
++      .update(changes)
++      .eq('id', current.id)
++      .eq('status', current.status)
++      .select(FIELDS)
++      .maybeSingle();
++
++    if (error) throw new Error(`mudar situacao: ${error.message}`);
++    if (!data) {
++      return json(res, 409, { error: 'A situacao mudou enquanto voce agia. Atualize a lista.' });
++    }
++
++    return json(res, 200, { supermarket: publicView(data, 'admin') });
++  } catch (err) {
++    console.error('[supermarkets/status]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++async function findUser(username) {
++  const { data, error } = await db()
++    .from('users')
++    .select('id, username')
++    .eq('username', username)
++    .maybeSingle();
++
++  if (error) throw new Error(`ler usuario: ${error.message}`);
++  return data || null;
++}
++
++async function members(req, res) {
++  if (req.method !== 'GET' && req.method !== 'POST') {
++    res.setHeader('Allow', 'GET, POST');
++    return json(res, 405, { error: 'Metodo nao permitido.' });
++  }
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++    if (user.role !== 'global_admin') {
++      return json(res, 403, { error: 'Somente o Administrador Global cuida dos participantes.' });
++    }
++
++    if (req.method === 'GET') {
++      const url = new URL(req.url, 'http://localhost');
++      const supermarket = await loadSupermarket(url.searchParams.get('id'));
++      if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
++
++      const { data, error } = await db()
++        .from('supermarket_members')
++        .select('role, created_at, user:users(id, username, role)')
++        .eq('supermarket_id', supermarket.id);
++
++      if (error) throw new Error(`listar participantes: ${error.message}`);
++
++      const list = (data || [])
++        .filter((row) => row.user)
++        .map((row) => ({
++          id: row.user.id,
++          username: row.user.username,
++          accountRole: row.user.role,
++          role: row.role
++        }))
++        .sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
++
++      return json(res, 200, { members: list });
++    }
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const supermarket = await loadSupermarket(body.id);
++    if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
++
++    if (supermarket.status === 'closed') {
++      return json(res, 409, { error: 'Esta partida foi encerrada e nao pode ser alterada.' });
++    }
++
++    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
++    if (!username) return json(res, 400, { error: 'Informe o usuario.' });
++
++    const target = await findUser(username);
++    if (!target) {
++      return json(res, 404, {
++        error: `Nao existe conta com o usuario "${username.slice(0, 32)}". Use o nome digitado no login.`
++      });
++    }
++
++    if (body.action === 'remove') {
++      const { error } = await db()
++        .from('supermarket_members')
++        .delete()
++        .eq('supermarket_id', supermarket.id)
++        .eq('user_id', target.id);
++
++      if (error) throw new Error(`remover participante: ${error.message}`);
++      return json(res, 200, { ok: true });
++    }
++
++    if (body.action === 'set_role') {
++      if (body.role !== 'admin' && body.role !== 'player') {
++        return json(res, 400, { error: 'Papel invalido.' });
++      }
++
++      const { data, error } = await db()
++        .from('supermarket_members')
++        .update({ role: body.role })
++        .eq('supermarket_id', supermarket.id)
++        .eq('user_id', target.id)
++        .select('role')
++        .maybeSingle();
++
++      if (error) throw new Error(`mudar papel: ${error.message}`);
++      if (!data) return json(res, 404, { error: 'O usuario nao participa desta partida.' });
++      return json(res, 200, { ok: true });
++    }
++
++    if (body.action !== 'add') return json(res, 400, { error: 'Acao invalida.' });
++
++    const role = body.role === undefined ? 'player' : body.role;
++    if (role !== 'admin' && role !== 'player') return json(res, 400, { error: 'Papel invalido.' });
++
++    const { error } = await db()
++      .from('supermarket_members')
++      .insert({ supermarket_id: supermarket.id, user_id: target.id, role });
++
++    // 23505: a chave (supermarket_id, user_id) ja existe.
++    if (error && error.code === '23505') {
++      return json(res, 409, { error: `O usuario "${target.username}" ja participa desta partida.` });
++    }
++
++    if (error) throw new Error(`adicionar participante: ${error.message}`);
++    return json(res, 200, { ok: true });
++  } catch (err) {
++    console.error('[supermarkets/members]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++async function select(req, res) {
++  if (!onlyMethod(req, res, 'POST')) return;
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++
++    let body;
++    try {
++      body = await readJson(req);
++    } catch (err) {
++      return json(res, 400, { error: 'Dados invalidos.' });
++    }
++
++    const supermarket = await loadSupermarket(body.id);
++    if (!supermarket) return json(res, 404, { error: 'Supermercado nao encontrado.' });
++
++    const role = await accessRole(user, supermarket.id);
++    if (!role) return json(res, 403, { error: 'Voce nao tem acesso a esta partida.' });
++
++    if (supermarket.status !== 'active') {
++      const reasons = {
++        pending: 'Esta partida ainda nao foi iniciada.',
++        paused: 'Esta partida esta pausada.',
++        closed: 'Esta partida foi encerrada.'
++      };
++      return json(res, 403, { error: reasons[supermarket.status] || 'Esta partida nao esta ativa.' });
++    }
++
++    setSelectedCookie(res, req, supermarket.id);
++    return json(res, 200, { supermarket: publicView(supermarket, role) });
++  } catch (err) {
++    console.error('[supermarkets/select]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++async function current(req, res) {
++  if (!onlyMethod(req, res, 'GET')) return;
++
++  try {
++    const user = await getSessionUser(req);
++    if (!user) return json(res, 401, { error: 'Nao autenticado.' });
++
++    const { supermarket, role, reason } = await resolveCurrent(req, user);
++
++    if (!supermarket) {
++      // Havia escolha, mas ela nao vale mais: limpa e diz o motivo.
++      if (selectedId(req)) clearSelectedCookie(res, req);
++      return json(res, 200, { supermarket: null, reason });
++    }
++
++    return json(res, 200, { supermarket: publicView(supermarket, role) });
++  } catch (err) {
++    console.error('[supermarkets/current]', err.message);
++    return json(res, 500, { error: 'Falha interna. Tente de novo.' });
++  }
++}
++
++module.exports = { index, save, status, members, select, current };
+diff --git a/package.json b/package.json
+index e556bb4..982fa9e 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Supermercado Simulator - autenticacao compartilhada",
+   "scripts": {
+     "dev": "node server.js",
+-    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check lib/receipts.js && node --check api/receipts.js && node --check public/pagamento.js && node --check public/recibo.js && node --check public/comprovante.js && node --check public/comprovantes.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/supermarkets.js && node --check api/auth/login.js && node --check api/auth/logout.js && node --check api/auth/me.js && node --check api/supermarkets/index.js && node --check api/supermarkets/save.js && node --check api/supermarkets/status.js && node --check api/supermarkets/members.js && node --check api/supermarkets/select.js && node --check api/supermarkets/current.js && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
++    "check": "node --check server.js && node --check api/users.js && node --check api/products.js && node --check api/stock.js && node --check lib/pdv.js && node --check public/pdv.js && node --check lib/sales.js && node --check lib/receipts.js && node --check api/receipts.js && node --check public/pagamento.js && node --check public/recibo.js && node --check public/comprovante.js && node --check public/comprovantes.js && node --check lib/products.js && node --check lib/spreadsheet.js && node --check lib/import.js && node --check lib/db.js && node --check lib/auth.js && node --check lib/http.js && node --check lib/action-router.js && node --check lib/auth-routes.js && node --check lib/supermarket-routes.js && node --check lib/supermarkets.js && node --check \"api/auth/[action].js\" && node --check api/supermarkets/index.js && node --check \"api/supermarkets/[action].js\" && node --check public/shell.js && node --check public/common.js && node --check public/produtos.js && node --check public/estoque.js && node --check public/seletor-produto.js && node --check public/movimentar.js && node --check public/historico.js && node --check public/importar.js && node --check public/login.js && node --check public/app.js && node --check public/supermercados.js && node --check public/usuarios.js"
+   },
+   "engines": {
+     "node": ">=20"
+diff --git a/server.js b/server.js
+index 4a84370..b8ba9ce 100644
+--- a/server.js
++++ b/server.js
+@@ -15,19 +15,19 @@ const PORT = Number(process.env.PORT) || 3000;
+ const PUBLIC_DIR = path.join(__dirname, 'public');
+ 
+ const ROUTES = {
+-  '/api/auth/login': './api/auth/login.js',
+-  '/api/auth/logout': './api/auth/logout.js',
+-  '/api/auth/me': './api/auth/me.js',
++  '/api/auth/login': './api/auth/[action].js',
++  '/api/auth/logout': './api/auth/[action].js',
++  '/api/auth/me': './api/auth/[action].js',
+   '/api/users': './api/users.js',
+   '/api/products': './api/products.js',
+   '/api/receipts': './api/receipts.js',
+   '/api/stock': './api/stock.js',
+   '/api/supermarkets': './api/supermarkets/index.js',
+-  '/api/supermarkets/save': './api/supermarkets/save.js',
+-  '/api/supermarkets/status': './api/supermarkets/status.js',
+-  '/api/supermarkets/members': './api/supermarkets/members.js',
+-  '/api/supermarkets/select': './api/supermarkets/select.js',
+-  '/api/supermarkets/current': './api/supermarkets/current.js'
++  '/api/supermarkets/save': './api/supermarkets/[action].js',
++  '/api/supermarkets/status': './api/supermarkets/[action].js',
++  '/api/supermarkets/members': './api/supermarkets/[action].js',
++  '/api/supermarkets/select': './api/supermarkets/[action].js',
++  '/api/supermarkets/current': './api/supermarkets/[action].js'
+ };
+ 
+ const TYPES = {
