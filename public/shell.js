@@ -27,13 +27,15 @@ const Shell = (() => {
   const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME,
     [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV, [RECEIPTS]: HOME, [RECEIPT]: RECEIPTS };
   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+  // Telas do ambiente administrativo (somente Administrador Global).
+  const ADMIN_PAGES = [SELECT, USERS];
+  const ADMIN_PAGE_LABEL = { [SELECT]: 'Partidas', [USERS]: 'Usuários' };
   // Caminho da tela: subtelas mostram o modulo de origem (ex.: Produtos › Importar planilha).
   function trail(page) {
     const parts = [PAGES[page]];
     for (let up = PARENT[page]; up && up !== HOME && up !== SELECT; up = PARENT[up]) parts.unshift(PAGES[up]);
     return parts.join(' › ');
   }
-  const NAV_IDS = ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock', 'nav-receipts'];
 
   const path = location.pathname;
   let leaving = false;
@@ -130,10 +132,11 @@ const Shell = (() => {
     qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M20 14v.2M14 20v.2M20 17v4h-3"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
     functions: '<path d="M17 4h-4a3 3 0 0 0-3 3v13a2 2 0 0 1-2 2H6"/><path d="M8 11h8"/>',
-    file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>'
+    file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    admin: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'
   };
   const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
-  const current = (page) => (page === path ? ' aria-current="page"' : '');
   const soon = (label) =>
     `<span class="nav-item soon" aria-disabled="true">${icon('box')}${label}<small>Em breve</small></span>`;
 
@@ -149,6 +152,7 @@ const Shell = (() => {
   document.addEventListener('click', (event) => {
     const link = event.target.closest && event.target.closest('a[href]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (hasStore === false && link.matches('a[data-store]')) return;
     if (link.hasAttribute('download') || link.target === '_blank') return;
     const href = link.getAttribute('href') || '';
     if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) return;
@@ -195,7 +199,7 @@ const Shell = (() => {
         <div class="pdv-bar-tools" id="pdv-bar-tools"></div>
         <nav class="pdv-nav" aria-label="Ações da sessão">
           <button id="back" class="btn ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
-          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
+          <a class="btn ghost" id="go-home" href="${HOME}" data-store>${icon('home')}<span>INÍCIO</span></a>
           <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
           <button id="logout" class="btn ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
         </nav>
@@ -211,33 +215,24 @@ const Shell = (() => {
           <strong id="crumb-name">Nenhum supermercado selecionado</strong>
         </div>
         <nav class="actions" aria-label="Ações da sessão">
-          <a class="btn ghost" id="go-home" href="${HOME}">${icon('home')}<span>INÍCIO</span></a>
+          <a class="btn ghost" id="go-home" href="${HOME}" data-store>${icon('home')}<span>INÍCIO</span></a>
           <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
           <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
         </nav>
       </header>
       <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
-        <div class="store">
-          <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
-          <div class="store-text">
-            <strong id="store-name">Supermercado Simulator</strong>
-            <span id="store-slug"></span>
+        <div class="sidebar-head">
+          <div class="store">
+            <div class="sm-logo" id="logo" aria-hidden="true">SS</div>
+            <div class="store-text">
+              <strong id="store-name">Supermercado Simulator</strong>
+              <span id="store-slug"></span>
+              <span class="env-tag" id="env-tag" hidden></span>
+            </div>
           </div>
+          <button id="menu-close" class="sidebar-close" type="button" aria-label="Fechar menu">${icon('close')}</button>
         </div>
-        <nav class="nav" aria-label="Módulos">
-          <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
-          <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
-          <p class="side-title">Vendas</p>
-          <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('cart')}PDV - Frente de caixa</a>
-          <a href="${RECEIPTS}" id="nav-receipts"${current(RECEIPTS) || current(RECEIPT)}>${icon('receipt')}Comprovantes</a>
-          <p class="side-title">Produtos e estoque</p>
-          <a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a>
-          <a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('refresh')}Estoque</a>
-          <p class="side-title">Em breve</p>
-          ${soon('Compras')}${soon('Financeiro')}${soon('Relatórios')}
-          <p class="side-title" id="nav-admin-title" hidden>Administração</p>
-          <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
-        </nav>
+        <nav class="nav" id="shell-nav" aria-label="Menu"></nav>
         <div class="who"><span id="who">Carregando...</span></div>
       </aside>
       <div class="scrim" id="scrim" hidden></div>
@@ -245,6 +240,72 @@ const Shell = (() => {
   }
 
   const $ = (id) => document.getElementById(id);
+
+  // ---------- Menu por ambiente (ADMIN e USER) ----------
+
+  function navLink(href, id, label, iconName, opts = {}) {
+    const active = opts.active ? opts.active.includes(path) : href === path;
+    const attrs = [`href="${href}"`, id ? `id="${id}"` : '', opts.store ? 'data-store' : '',
+      active ? 'aria-current="page"' : ''].filter(Boolean).join(' ');
+    return `<a ${attrs}>${icon(iconName)}${label}</a>`;
+  }
+
+  function renderNav(user, adminEnv) {
+    const nav = $('shell-nav');
+    if (!nav) return;
+    const isAdmin = Boolean(user && user.role === 'global_admin');
+    const groups = [];
+
+    if (adminEnv) {
+      // Ambiente administrativo: somente funções de administração do sistema.
+      groups.push({ title: 'Administração', admin: true, items: [
+        navLink(SELECT, 'nav-partidas', 'Partidas', 'store'),
+        navLink(USERS, 'nav-users', 'Usuários', 'users')
+      ] });
+    } else {
+      // Ambiente operacional da partida.
+      const partida = [navLink(HOME, 'nav-home', 'Painel', 'home', { store: true })];
+      if (!isAdmin) partida.push(navLink(SELECT, 'nav-select', 'Supermercados', 'store'));
+      groups.push({ title: 'Partida', items: partida });
+      groups.push({ title: 'Vendas', items: [
+        navLink(PDV, 'nav-pdv', 'PDV - Frente de caixa', 'cart', { store: true, active: [PDV, PAY] }),
+        navLink(RECEIPTS, 'nav-receipts', 'Comprovantes', 'receipt', { store: true, active: [RECEIPTS, RECEIPT] })
+      ] });
+      groups.push({ title: 'Catálogo e estoque', items: [
+        navLink(PRODUCTS, 'nav-products', 'Produtos', 'box', { store: true, active: [PRODUCTS, IMPORT] }),
+        navLink(STOCK, 'nav-stock', 'Estoque', 'refresh', { store: true, active: [STOCK, HISTORY] })
+      ] });
+      groups.push({ title: 'Em breve', items: [
+        soon('Compras'), soon('Financeiro'), soon('Relatórios')
+      ] });
+      if (isAdmin) {
+        groups.push({ title: 'Administração', admin: true, items: [
+          navLink(SELECT, 'nav-admin-partidas', 'Partidas', 'store'),
+          navLink(USERS, 'nav-admin-users', 'Usuários', 'users')
+        ] });
+      }
+    }
+
+    nav.innerHTML = groups.map((group) =>
+      `<div class="nav-group${group.admin ? ' nav-group-admin' : ''}">` +
+      (group.title ? `<p class="side-title">${group.title}</p>` : '') +
+      group.items.join('') + '</div>').join('');
+    applyStoreLock();
+  }
+
+  function applyStoreLock() {
+    for (const el of document.querySelectorAll('a[data-store]')) {
+      el.classList.toggle('off', hasStore === false);
+    }
+  }
+
+  function showAdminBrand() {
+    if ($('store-name')) $('store-name').textContent = 'Supermercado Simulator';
+    if ($('store-slug')) $('store-slug').textContent = 'Administração do sistema';
+    if ($('logo')) $('logo').textContent = 'SS';
+    document.body.style.removeProperty('--p');
+    document.body.style.removeProperty('--s');
+  }
 
   // Preenche botões marcados com data-icon="nome" (HTML das páginas).
   for (const el of document.querySelectorAll('[data-icon]')) {
@@ -259,14 +320,29 @@ const Shell = (() => {
   // ---------- Menu (tablet e celular) ----------
 
   function menu(open) {
+    const sidebar = $('sidebar');
+    const wasOpen = document.body.classList.contains('menu-open');
+    const small = window.matchMedia('(max-width: 1024px)').matches;
     document.body.classList.toggle('menu-open', open);
     if ($('scrim')) $('scrim').hidden = !open;
     if ($('menu-toggle')) $('menu-toggle').setAttribute('aria-expanded', String(open));
+    if (open && small) {
+      const target = $('menu-close') || (sidebar && sidebar.querySelector('a, button'));
+      if (target) target.focus();
+    } else if (!open && wasOpen && small && sidebar && sidebar.contains(document.activeElement) && $('menu-toggle')) {
+      $('menu-toggle').focus();
+    }
   }
 
   if (!MINIMAL) {
     $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
     $('scrim').addEventListener('click', () => menu(false));
+    if ($('menu-close')) $('menu-close').addEventListener('click', () => menu(false));
+    if ($('sidebar')) {
+      $('sidebar').addEventListener('click', (event) => {
+        if (event.target.closest('a[href]')) menu(false);
+      });
+    }
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') menu(false);
     });
@@ -293,16 +369,13 @@ const Shell = (() => {
     location.assign(target);
   });
 
-  for (const id of NAV_IDS) {
-    const el = $(id);
-    if (!el) continue;
-    el.addEventListener('click', (event) => {
-      if (hasStore !== false) return;
-      event.preventDefault();
-      menu(false);
-      notify('Para abrir o painel e os módulos, escolha um supermercado ativo e clique em ENTRAR.');
-    });
-  }
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[data-store]');
+    if (!link || hasStore !== false) return;
+    event.preventDefault();
+    menu(false);
+    notify('Para abrir o painel e os módulos, escolha um supermercado ativo e clique em ENTRAR.');
+  }, true);
 
   $('logout').addEventListener('click', async () => {
     const button = $('logout');
@@ -341,9 +414,13 @@ const Shell = (() => {
   function setSupermarket(sm) {
     currentRequest += 1;
     hasStore = Boolean(sm);
-    for (const id of NAV_IDS) {
-      const el = $(id);
-      if (el) el.classList.toggle('off', !sm);
+    applyStoreLock();
+    // No ambiente administrativo o supermercado selecionado não aparece:
+    // a administração cuida de todas as partidas.
+    if (document.body.classList.contains('env-admin')) {
+      showAdminBrand();
+      if ($('crumb-name')) $('crumb-name').textContent = 'Administração';
+      return;
     }
     if ($('crumb-name')) $('crumb-name').textContent = sm ? sm.name : 'Nenhum supermercado selecionado';
     if ($('store-name')) $('store-name').textContent = sm ? sm.name : 'Supermercado Simulator';
@@ -373,9 +450,42 @@ const Shell = (() => {
   }
 
   function setUser(user) {
+    const isAdmin = Boolean(user && user.role === 'global_admin');
+    const adminEnv = isAdmin && ADMIN_PAGES.includes(path);
+    document.body.classList.toggle('env-admin', adminEnv);
+    document.body.classList.toggle('env-user', !adminEnv);
     if ($('who')) $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
-    if ($('nav-users')) $('nav-users').hidden = user.role !== 'global_admin';
-    if ($('nav-admin-title')) $('nav-admin-title').hidden = user.role !== 'global_admin';
+
+    if (!MINIMAL) {
+      renderNav(user, adminEnv);
+      const goHome = $('go-home');
+      if (goHome) {
+        if (adminEnv) {
+          goHome.href = SELECT;
+          goHome.removeAttribute('data-store');
+          goHome.classList.remove('off');
+        } else {
+          goHome.href = HOME;
+          goHome.setAttribute('data-store', '');
+        }
+      }
+      applyStoreLock();
+      if ($('switch')) $('switch').hidden = adminEnv;
+      if ($('env-tag')) {
+        $('env-tag').hidden = false;
+        $('env-tag').textContent = adminEnv ? 'Ambiente administrativo' : 'Ambiente operacional';
+        $('env-tag').className = `env-tag ${adminEnv ? 'admin' : 'user'}`;
+      }
+      if ($('crumb-page')) {
+        $('crumb-page').textContent = adminEnv
+          ? `Administração › ${ADMIN_PAGE_LABEL[path] || PAGES[path] || 'Partidas'}`
+          : trail(path);
+      }
+      if (adminEnv) {
+        if ($('crumb-name')) $('crumb-name').textContent = 'Administração';
+        showAdminBrand();
+      }
+    }
   }
 
   // ---------- Janelas (dialogs) ----------

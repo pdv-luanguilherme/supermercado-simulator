@@ -4,6 +4,8 @@
 // Os dados vem sempre da API privada. A permissao e conferida no servidor.
 
 const hint = document.getElementById('hint');
+const pageEyebrow = document.getElementById('page-eyebrow');
+const pageTitle = document.getElementById('page-title');
 const grid = document.getElementById('grid');
 const emptyBox = document.getElementById('empty');
 const message = document.getElementById('message');
@@ -232,9 +234,13 @@ function render() {
 
   for (const sm of supermarkets) grid.append(buildCard(sm));
 
-  hint.textContent = user.role === 'global_admin'
-    ? 'Como Administrador Global você vê todas as partidas.'
+  const isAdmin = user.role === 'global_admin';
+  hint.textContent = isAdmin
+    ? 'Crie, edite, inicie, pause ou encerre partidas e cuide dos participantes. Use ENTRAR para abrir a operação da partida.'
     : 'Escolha uma partida ativa para entrar.';
+  emptyBox.textContent = isAdmin
+    ? 'Nenhuma partida cadastrada. Use Novo supermercado para criar a primeira.'
+    : 'Nenhum supermercado disponível para a sua conta.';
 }
 
 // Aviso vindo da area interna quando a partida deixou de valer.
@@ -284,7 +290,13 @@ async function runStart() {
 
   user = session.user;
   Shell.setUser(user);
-  admin.hidden = user.role !== 'global_admin';
+  const isAdmin = user.role === 'global_admin';
+  admin.hidden = !isAdmin;
+  pageEyebrow.textContent = isAdmin ? 'Administração' : 'Partidas';
+  pageTitle.textContent = isAdmin ? 'Partidas' : 'Seus supermercados';
+  document.title = isAdmin
+    ? 'Partidas - Administração - Supermercado Simulator'
+    : 'Seus supermercados - Supermercado Simulator';
 
   try {
     await loadAll();

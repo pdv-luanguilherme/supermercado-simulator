@@ -15,13 +15,14 @@
   <main class="page wide">
     <div class="page-head">
       <div>
-        <p class="eyebrow">Partidas</p>
-        <h1>Seus supermercados</h1>
+        <p class="eyebrow" id="page-eyebrow">Partidas</p>
+        <h1 id="page-title">Seus supermercados</h1>
         <p class="meta" id="hint">Escolha uma partida ativa para entrar.</p>
       </div>
       <div class="head-actions" id="admin" hidden>
-        <button id="new-supermarket" type="button" data-icon="plus">Novo supermercado</button>
+        <a class="btn ghost" href="/usuarios.html" data-icon="users">Gerenciar usuários</a>
         <button id="new-user" class="ghost" type="button" data-icon="users">Novo usuário</button>
+        <button id="new-supermarket" type="button" data-icon="plus">Novo supermercado</button>
       </div>
     </div>
 
@@ -31,7 +32,7 @@
       <span class="meta">Conferindo sessão e partidas disponíveis.</span>
     </div>
     <p id="message" class="message" role="alert" hidden></p>
-    <button id="retry" class="ghost small" type="button" hidden>Tentar de novo</button>
+    <button id="retry" class="ghost small" type="button" hidden data-icon="refresh">Tentar de novo</button>
 
     <div id="content" hidden>
       <section id="grid" class="grid" aria-label="Supermercados"></section>

@@ -88,6 +88,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border-bottom:
 .stat-label{display:block;font-size:.78rem;color:var(--cinza);margin-bottom:4px}
 .stat strong{font:700 1.1rem var(--titulo);overflow-wrap:anywhere}
 .section-title{margin:0 0 12px;font-size:1.05rem}
+.modules + .section-title{margin-top:22px}
 .modules{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:14px}
 .module{position:relative;display:flex;flex-direction:column;gap:4px;background:var(--branco);border:1px solid var(--linha);border-radius:var(--r);padding:16px}
 .module h3{margin:0}
@@ -141,12 +142,25 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
 .topbar .menu-toggle,.scrim{display:none}
 .topbar .icon,.dialog-back .icon{width:16px;height:16px}
 .topbar .btn,.topbar button{display:inline-flex;align-items:center;gap:6px}
+.sidebar-head{display:flex;align-items:flex-start;gap:6px}
+.sidebar-head .store{flex:1;min-width:0}
 .store{display:flex;align-items:center;gap:12px;padding:4px 8px 14px;border-bottom:1px solid #ffffff2b}
 .store .sm-logo{width:48px;height:48px;font-size:1rem;color:var(--tinta)}
 .store-text{display:flex;flex-direction:column;min-width:0}
 .store-text strong{font:700 1.02rem/1.2 var(--titulo);overflow-wrap:anywhere}
 .store-text span{font-size:.8rem;color:#a9cbbb;overflow-wrap:anywhere}
-.nav{display:flex;flex-direction:column;gap:4px}
+.store-text .env-tag{margin-top:4px;align-self:flex-start;padding:1px 8px;border-radius:99px;background:#ffffff1f;color:#d8eadf;font-size:.68rem;font-weight:700;letter-spacing:.03em}
+.store-text .env-tag.admin{background:#e3a21a;color:#2a1c00}
+.sidebar-close{display:none;align-items:center;justify-content:center;width:38px;height:38px;min-height:38px;padding:0;flex:none;border:1px solid rgba(255,255,255,.25);border-radius:8px;background:rgba(255,255,255,.08);color:#fff}
+.sidebar-close:hover{background:rgba(255,255,255,.18)}
+.nav{display:flex;flex-direction:column;gap:10px;min-height:0}
+.nav-group{display:flex;flex-direction:column;gap:4px}
+.nav-group .side-title{margin-top:0}
+.nav-group:first-child .side-title{border-top:0;padding-top:0;margin-top:0}
+.nav-group-admin{border-top:1px solid #ffffff2b;padding-top:2px;margin-top:4px}
+.nav-group-admin .side-title{padding-top:8px;color:#d8eadf}
+.nav-group-admin .side-title::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:#e3a21a}
+.nav-group-admin a{color:#f2f8f4}
 .nav a,.nav-item{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border-radius:var(--r);color:#e4f1ea;font-weight:600;font-size:.92rem;text-decoration:none}
 .nav a:hover{background:#ffffff17}
 .nav a[aria-current]{background:var(--branco);color:var(--mata)}
@@ -170,16 +184,23 @@ body.shell{display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-
   body.shell{grid-template-columns:minmax(0,1fr)}
   .topbar,.shell>.page{grid-column:1}
   .topbar .menu-toggle{display:inline-flex}
-  .sidebar{position:fixed;left:0;z-index:20;width:min(280px,85vw);transform:translateX(-100%);visibility:hidden}
+  .sidebar{position:fixed;left:0;z-index:20;width:min(300px,86vw);transform:translateX(-100%);visibility:hidden;transition:transform .18s ease;overscroll-behavior:contain}
   .menu-open .sidebar{transform:none;visibility:visible}
+  .sidebar-close{display:inline-flex}
   .scrim{display:block;position:fixed;inset:0;z-index:15;background:#06120dad}
+  body.shell.menu-open{overflow:hidden}
+}
+@media (prefers-reduced-motion:reduce){
+  .sidebar{transition:none}
 }
 @media (max-width:640px){
   .topbar{position:static}
   .crumb{order:3;flex-basis:100%}
   .actions{width:100%;display:grid;grid-template-columns:1fr 1.6fr 1fr}
+  .env-admin .actions{grid-template-columns:1fr 1fr}
   .topbar .actions .btn,.topbar .actions button{padding:6px;white-space:normal;line-height:1.2}
   .actions .icon{display:none}
+  .sidebar{padding:14px 12px}
 }
 
 /* ---------- Produtos e importacao ---------- */
