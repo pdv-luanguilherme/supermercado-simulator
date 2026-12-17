@@ -18,6 +18,7 @@ const Shell = (() => {
   const RECEIPTS = '/comprovantes.html';
   const RECEIPT = '/comprovante.html';
   const KEY = 'sms.nav';
+  const COLLAPSE_KEY = 'sms.nav.collapsed';
   const MINIMAL = document.body.classList.contains('shell-pdv');
 
   const PAGES = { [HOME]: 'Painel', [SELECT]: 'Supermercados', [USERS]: 'Usuários',
@@ -208,17 +209,29 @@ const Shell = (() => {
   } else {
     document.body.insertAdjacentHTML('afterbegin', `
       <header class="topbar">
-        <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
-        <button id="back" class="ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
+        <button id="menu-toggle" class="menu-toggle icon-btn" type="button" aria-controls="sidebar"
+                aria-expanded="true" aria-label="Abrir ou fechar menu" title="Abrir ou fechar menu">${icon('menu')}</button>
+        <button id="back" class="ghost small back-btn" type="button" hidden aria-label="Voltar">${icon('back')}<span>Voltar</span></button>
         <div class="crumb">
           <span class="crumb-label" id="crumb-page">${trail(path)}</span>
           <strong id="crumb-name">Nenhum supermercado selecionado</strong>
         </div>
-        <nav class="actions" aria-label="Ações da sessão">
-          <a class="btn ghost" id="go-home" href="${HOME}" data-store>${icon('home')}<span>INÍCIO</span></a>
-          <a class="btn ghost" id="switch" href="${SELECT}">${icon('store')}<span>TROCAR SUPERMERCADO</span></a>
-          <button id="logout" class="ghost danger" type="button">${icon('exit')}<span>SAIR</span></button>
-        </nav>
+        <div class="topbar-right">
+          <span class="env-tag" id="env-tag" hidden></span>
+          <div class="user-chip" title="Usuário conectado">
+            <span class="user-avatar" id="user-avatar" aria-hidden="true">SS</span>
+            <span class="user-info">
+              <span class="user-name" id="who">Carregando...</span>
+              <span class="user-role" id="who-role"></span>
+            </span>
+          </div>
+          <nav class="actions" aria-label="Ações da sessão">
+            <a class="btn quick-pdv" id="quick-pdv" href="${PDV}" data-store aria-label="Nova venda no PDV" title="Nova venda no PDV">${icon('cart')}<span>Nova venda</span></a>
+            <a class="btn ghost" id="go-home" href="${HOME}" data-store aria-label="Início" title="Início">${icon('home')}<span>Início</span></a>
+            <a class="btn ghost" id="switch" href="${SELECT}" aria-label="Trocar supermercado" title="Trocar supermercado">${icon('store')}<span>Trocar</span></a>
+            <button id="logout" class="ghost danger" type="button" aria-label="Sair" title="Sair">${icon('exit')}<span>Sair</span></button>
+          </nav>
+        </div>
       </header>
       <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
         <div class="sidebar-head">
@@ -227,13 +240,11 @@ const Shell = (() => {
             <div class="store-text">
               <strong id="store-name">Supermercado Simulator</strong>
               <span id="store-slug"></span>
-              <span class="env-tag" id="env-tag" hidden></span>
             </div>
           </div>
-          <button id="menu-close" class="sidebar-close" type="button" aria-label="Fechar menu">${icon('close')}</button>
+          <button id="menu-close" class="sidebar-close" type="button" aria-label="Fechar menu" title="Fechar menu">${icon('close')}</button>
         </div>
         <nav class="nav" id="shell-nav" aria-label="Menu"></nav>
-        <div class="who"><span id="who">Carregando...</span></div>
       </aside>
       <div class="scrim" id="scrim" hidden></div>
     `);
@@ -317,35 +328,88 @@ const Shell = (() => {
     if (back) back.hidden = !backTarget();
   }
 
-  // ---------- Menu (tablet e celular) ----------
+  // ---------- Menu lateral: recolhivel no computador, sobreposto no celular ----------
 
-  function menu(open) {
-    const sidebar = $('sidebar');
-    const wasOpen = document.body.classList.contains('menu-open');
-    const small = window.matchMedia('(max-width: 1024px)').matches;
-    document.body.classList.toggle('menu-open', open);
-    if ($('scrim')) $('scrim').hidden = !open;
-    if ($('menu-toggle')) $('menu-toggle').setAttribute('aria-expanded', String(open));
-    if (open && small) {
-      const target = $('menu-close') || (sidebar && sidebar.querySelector('a, button'));
-      if (target) target.focus();
-    } else if (!open && wasOpen && small && sidebar && sidebar.contains(document.activeElement) && $('menu-toggle')) {
-      $('menu-toggle').focus();
+  const smallScreen = () => window.matchMedia('(max-width: 1024px)').matches;
+
+  function readCollapsed() {
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === '1';
+    } catch (err) {
+      return false;
     }
   }
 
+  function saveCollapsed(value) {
+    try {
+      localStorage.setItem(COLLAPSE_KEY, value ? '1' : '0');
+    } catch (err) {
+      // Sem armazenamento: a escolha vale so enquanto a tela estiver aberta.
+    }
+  }
+
+  function updateMenuButton() {
+    const toggle = $('menu-toggle');
+    if (!toggle) return;
+    const open = smallScreen()
+      ? document.body.classList.contains('menu-open')
+      : !document.body.classList.contains('nav-collapsed');
+    toggle.setAttribute('aria-expanded', String(open));
+    const label = open ? 'Fechar menu' : 'Abrir menu';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  }
+
+  function menu(open) {
+    const sidebar = $('sidebar');
+    if (smallScreen()) {
+      const wasOpen = document.body.classList.contains('menu-open');
+      document.body.classList.toggle('menu-open', open);
+      if ($('scrim')) $('scrim').hidden = !open;
+      if (open) {
+        const target = $('menu-close') || (sidebar && sidebar.querySelector('a, button'));
+        if (target) target.focus();
+      } else if (wasOpen && sidebar && sidebar.contains(document.activeElement) && $('menu-toggle')) {
+        $('menu-toggle').focus();
+      }
+    } else {
+      const collapsed = !open;
+      document.body.classList.toggle('nav-collapsed', collapsed);
+      saveCollapsed(collapsed);
+      if (collapsed && sidebar && sidebar.contains(document.activeElement) && $('menu-toggle')) {
+        $('menu-toggle').focus();
+      }
+    }
+    updateMenuButton();
+  }
+
   if (!MINIMAL) {
-    $('menu-toggle').addEventListener('click', () => menu(!document.body.classList.contains('menu-open')));
+    if (readCollapsed()) document.body.classList.add('nav-collapsed');
+    updateMenuButton();
+    $('menu-toggle').addEventListener('click', () => {
+      const open = smallScreen()
+        ? !document.body.classList.contains('menu-open')
+        : document.body.classList.contains('nav-collapsed');
+      menu(open);
+    });
     $('scrim').addEventListener('click', () => menu(false));
     if ($('menu-close')) $('menu-close').addEventListener('click', () => menu(false));
     if ($('sidebar')) {
       $('sidebar').addEventListener('click', (event) => {
-        if (event.target.closest('a[href]')) menu(false);
+        if (smallScreen() && event.target.closest('a[href]')) menu(false);
       });
     }
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') menu(false);
+      if (event.key === 'Escape' && document.body.classList.contains('menu-open')) menu(false);
     });
+    const media = window.matchMedia('(max-width: 1024px)');
+    const onBreakpoint = () => {
+      document.body.classList.remove('menu-open');
+      if ($('scrim')) $('scrim').hidden = true;
+      updateMenuButton();
+    };
+    if (media.addEventListener) media.addEventListener('change', onBreakpoint);
+    else if (media.addListener) media.addListener(onBreakpoint);
   }
 
   // ---------- Ações ----------
@@ -452,9 +516,12 @@ const Shell = (() => {
   function setUser(user) {
     const isAdmin = Boolean(user && user.role === 'global_admin');
     const adminEnv = isAdmin && ADMIN_PAGES.includes(path);
+    const roleLabel = ROLE_LABEL[user.role] || user.role;
     document.body.classList.toggle('env-admin', adminEnv);
     document.body.classList.toggle('env-user', !adminEnv);
-    if ($('who')) $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
+    if ($('who')) $('who').textContent = user.username;
+    if ($('who-role')) $('who-role').textContent = roleLabel;
+    if ($('user-avatar')) $('user-avatar').textContent = initials(user.username);
 
     if (!MINIMAL) {
       renderNav(user, adminEnv);
@@ -464,13 +531,16 @@ const Shell = (() => {
           goHome.href = SELECT;
           goHome.removeAttribute('data-store');
           goHome.classList.remove('off');
+          goHome.setAttribute('aria-label', 'Partidas');
         } else {
           goHome.href = HOME;
           goHome.setAttribute('data-store', '');
+          goHome.setAttribute('aria-label', 'Início');
         }
       }
       applyStoreLock();
       if ($('switch')) $('switch').hidden = adminEnv;
+      if ($('quick-pdv')) $('quick-pdv').hidden = adminEnv;
       if ($('env-tag')) {
         $('env-tag').hidden = false;
         $('env-tag').textContent = adminEnv ? 'Ambiente administrativo' : 'Ambiente operacional';
