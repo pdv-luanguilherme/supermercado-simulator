@@ -27,6 +27,12 @@ const Shell = (() => {
   const PARENT = { [HOME]: SELECT, [USERS]: SELECT, [PRODUCTS]: HOME, [IMPORT]: PRODUCTS, [STOCK]: HOME,
     [HISTORY]: STOCK, [PDV]: HOME, [PAY]: PDV, [RECEIPTS]: HOME, [RECEIPT]: RECEIPTS };
   const ROLE_LABEL = { global_admin: 'Administrador Global', user: 'Usuário' };
+  // Caminho da tela: subtelas mostram o modulo de origem (ex.: Produtos › Importar planilha).
+  function trail(page) {
+    const parts = [PAGES[page]];
+    for (let up = PARENT[page]; up && up !== HOME && up !== SELECT; up = PARENT[up]) parts.unshift(PAGES[up]);
+    return parts.join(' › ');
+  }
   const NAV_IDS = ['go-home', 'nav-home', 'nav-pdv', 'nav-products', 'nav-stock', 'nav-receipts'];
 
   const path = location.pathname;
@@ -185,7 +191,7 @@ const Shell = (() => {
             <span id="store-slug"></span>
           </div>
         </div>
-        <span class="pdv-tag" id="crumb-label">${PAGES[path] || 'PDV'}</span>
+        <span class="pdv-tag" id="crumb-label">${PAGES[path] ? trail(path) : 'PDV'}</span>
         <div class="pdv-bar-tools" id="pdv-bar-tools"></div>
         <nav class="pdv-nav" aria-label="Ações da sessão">
           <button id="back" class="btn ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
@@ -201,7 +207,7 @@ const Shell = (() => {
         <button id="menu-toggle" class="ghost menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false">${icon('menu')}<span>Menu</span></button>
         <button id="back" class="ghost" type="button" hidden>${icon('back')}<span>VOLTAR</span></button>
         <div class="crumb">
-          <span class="crumb-label" id="crumb-page">${PAGES[path] || ''}</span>
+          <span class="crumb-label" id="crumb-page">${trail(path)}</span>
           <strong id="crumb-name">Nenhum supermercado selecionado</strong>
         </div>
         <nav class="actions" aria-label="Ações da sessão">
@@ -221,11 +227,16 @@ const Shell = (() => {
         <nav class="nav" aria-label="Módulos">
           <a href="${HOME}" id="nav-home"${current(HOME)}>${icon('home')}Painel</a>
           <a href="${SELECT}"${current(SELECT)}>${icon('store')}Supermercados</a>
+          <p class="side-title">Vendas</p>
+          <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('cart')}PDV - Frente de caixa</a>
+          <a href="${RECEIPTS}" id="nav-receipts"${current(RECEIPTS) || current(RECEIPT)}>${icon('receipt')}Comprovantes</a>
+          <p class="side-title">Produtos e estoque</p>
+          <a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a>
+          <a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('refresh')}Estoque</a>
+          <p class="side-title">Em breve</p>
+          ${soon('Compras')}${soon('Financeiro')}${soon('Relatórios')}
+          <p class="side-title" id="nav-admin-title" hidden>Administração</p>
           <a href="${USERS}" id="nav-users"${current(USERS)} hidden>${icon('users')}Usuários</a>
-          <p class="side-title">Operação</p>
-          <a href="${PDV}" id="nav-pdv"${current(PDV) || current(PAY)}>${icon('cart')}PDV - Frente de caixa</a><a href="${RECEIPTS}" id="nav-receipts"${current(RECEIPTS) || current(RECEIPT)}>${icon('receipt')}Comprovantes</a><a href="${PRODUCTS}" id="nav-products"${current(IMPORT) || current(PRODUCTS)}>${icon('box')}Produtos</a><a href="${STOCK}" id="nav-stock"${current(STOCK) || current(HISTORY)}>${icon('box')}Estoque</a>${soon('Compras')}
-          <p class="side-title">Gestão</p>
-          ${soon('Financeiro')}${soon('Relatórios')}
         </nav>
         <div class="who"><span id="who">Carregando...</span></div>
       </aside>
@@ -364,6 +375,7 @@ const Shell = (() => {
   function setUser(user) {
     if ($('who')) $('who').textContent = `${user.username} - ${ROLE_LABEL[user.role] || user.role}`;
     if ($('nav-users')) $('nav-users').hidden = user.role !== 'global_admin';
+    if ($('nav-admin-title')) $('nav-admin-title').hidden = user.role !== 'global_admin';
   }
 
   // ---------- Janelas (dialogs) ----------
